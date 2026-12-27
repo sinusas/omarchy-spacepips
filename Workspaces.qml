@@ -1023,6 +1023,8 @@ BarWidget {
   function vivid(hex, lightness) {
     var c = Qt.color(hex)
     if (c.hslHue < 0 || c.hslLightness >= lightness) return c
+    // Indigo still looks nearly black when small, however light by the numbers: sky blue does not.
+    if (c.hslHue > 0.583 && c.hslHue < 0.75) return Qt.hsla(0.583, Math.max(c.hslSaturation, 0.8), 0.5, 1)
     return Qt.hsla(c.hslHue, Math.max(c.hslSaturation, 0.5), lightness, 1)
   }
   readonly property color liveColor: root.themeColors.red || Commons.Color.urgent
