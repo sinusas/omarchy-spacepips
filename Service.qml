@@ -27,7 +27,7 @@ Item {
 
   Process {
     id: appsProc
-    command: ["python3", "-I", root.script("app-status.py"), root.appsConfig]
+    command: ["/usr/bin/python3", "-I", root.script("app-status.py"), root.appsConfig]
     running: root.appsWanted && !root.appsHeld
     stdinEnabled: true
     stdout: SplitParser {
@@ -52,7 +52,7 @@ Item {
 
   Process {
     id: herdrProc
-    command: ["python3", "-I", root.script("herdr-agents.py")]
+    command: ["/usr/bin/python3", "-I", root.script("herdr-agents.py")]
     running: root.herdrWanted && !root.herdrHeld
     stdinEnabled: true
     stdout: SplitParser {

@@ -42,7 +42,7 @@ units or more, no fine detail. It should fill the box, about 1 unit from the edg
 /usr/share/icons, ~/.local/share/icons or /usr/share/pixmaps, and simplify it to a silhouette.
 
 Then run this, look at the picture it makes, and improve the icon until it reads well at the small size:
-  python3 -I {tool} check {quoted}
+  /usr/bin/python3 -I {tool} check {quoted}
 
 The bar shows the file as soon as it is saved. When you are done, tell me what you drew in a sentence \
 and ask whether I'd like it changed."""

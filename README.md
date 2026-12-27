@@ -24,7 +24,7 @@ A pip is a small mark on an app's icon: a dot, an arc or a ring.
 
 Top right is what an app is doing, bottom right is what it wants from you. Hover an icon to read
 what its pips are about; click it to go to the most important one. Looking at a window clears its
-green pip. The colors come from your theme.
+green pip. The colors come from your theme (the pictures here use Tokyo Night).
 
 Windows of one app share an icon with a count (`×3`), but a window that needs you or has finished
 gets its own, so you can see that it is one of the three.
@@ -35,8 +35,10 @@ gets its own, so you can see that it is one of the three.
 | --- | --- |
 | Shaded | The workspace you are on (fainter on a monitor that does not have the keyboard) |
 | Lightly shaded | The pointer is on it |
-| Filled with your theme's urgent color | A window there asked for attention, until you look at it; that window also has an amber pip |
-| None, text a little dimmer | Any other workspace |
+| None, a little dimmer | Any other workspace |
+
+A window that asks for attention gets an amber pip. Only when you turn off **Pips for apps** is its
+whole workspace filled with your theme's urgent color instead.
 
 ## What it notices
 

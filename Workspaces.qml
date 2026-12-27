@@ -862,7 +862,7 @@ BarWidget {
   function drawIcon(cls) {
     // The name only if a desktop entry gives it: the class is the app's own say.
     var entry = DesktopEntries.heuristicLookup(cls)
-    root.bar.run("python3 -I " + [root.drawScript, "start", cls, entry && entry.name ? String(entry.name) : ""].map(Util.shellQuote).join(" "))
+    root.bar.run("/usr/bin/python3 -I " + [root.drawScript, "start", cls, entry && entry.name ? String(entry.name) : ""].map(Util.shellQuote).join(" "))
   }
   // The apps with a window open, for the settings card: [{cls, name, drawn}], by name.
   function openApps() {
@@ -1821,6 +1821,7 @@ BarWidget {
     id: iconCell
     property var part: ({ text: "", count: 1, clients: [] })
     property color ink: root.fgColor
+    property real dim: 1  // of the icon and its count; its pips keep their color
     signal listedHovered(bool over)
     signal activated(var marks)
     signal menuRequested()
@@ -1849,6 +1850,7 @@ BarWidget {
     Text {
       id: glyph
       visible: iconCell.svg === ""
+      opacity: iconCell.dim
       text: iconCell.svg !== "" ? IconRules.fallback : root.withLogoFont(iconCell.part.text)
       color: iconCell.ink
       textFormat: Text.RichText
@@ -1868,6 +1870,7 @@ BarWidget {
 
     Loader {
       active: iconCell.svg !== ""
+      opacity: iconCell.dim
       width: glyph.width
       height: glyph.height
       sourceComponent: Item {
@@ -1899,6 +1902,7 @@ BarWidget {
     Text {
       id: count
       visible: iconCell.part.count > 1
+      opacity: iconCell.dim
       x: root.vertical ? (glyph.implicitWidth - implicitWidth) / 2 : iconCell.countX
       y: glyph.baselineOffset - baselineOffset + (root.vertical ? Math.round(implicitHeight * 0.55) : 0)
       text: root.countText(iconCell.part.count)
@@ -2156,7 +2160,11 @@ BarWidget {
           readonly property var workspaceId: pill.modelData
           readonly property var workspace: root.workspaceById(pill.workspaceId)
           readonly property bool active: pill.workspaceId === root.activeKey
-          readonly property bool urgent: pill.workspace !== null && pill.workspace.urgent === true
+          // A window that asks for attention has an amber pip. The pill itself takes a color only when
+          // pips are turned off, and nothing else would say so.
+          readonly property bool urgent: !root.appStatus && pill.workspace !== null && pill.workspace.urgent === true
+          // Dimmed while you are elsewhere, but never the pips: those are what to look at.
+          readonly property real dim: pill.active ? 1 : 0.7
           property bool hovered: false
           property bool dotsHovered: false
 
@@ -2165,7 +2173,6 @@ BarWidget {
             : pill.active ? Util.alpha(root.fgColor, root.monitorFocused ? 0.22 : 0.10)
             : (pill.hovered || pill.dotsHovered) ? Util.alpha(root.fgColor, 0.15)
             : "transparent"
-          opacity: pill.active ? 1 : 0.7
 
           Layout.alignment: Qt.AlignVCenter
           Layout.fillHeight: true
@@ -2181,6 +2188,7 @@ BarWidget {
             Text {
               text: String(root.displayWorkspaceId(pill.workspaceId))
               color: pill.urgent ? root.bgColor : root.fgColor
+              opacity: pill.dim
               font.family: root.bar ? root.bar.fontFamily : Style.font.family
               font.pixelSize: root.vertical ? Style.font.icon : Style.font.body
             }
@@ -2211,6 +2219,7 @@ BarWidget {
                   required property var modelData
                   part: modelData
                   ink: pill.urgent ? root.bgColor : root.fgColor
+                  dim: pill.dim
                   onListedHovered: (over) => pill.dotsHovered = over
                   onActivated: (marks) => root.activateMarks(pill.workspaceId, marks)
                   onMenuRequested: root.openWindowMenu(windowIcon, modelData.clients, false)
@@ -2246,7 +2255,7 @@ BarWidget {
         color: scratchpad.hovered ? Util.alpha(root.fgColor, 0.15)
           : root.scratchpadOpen ? Util.alpha(root.fgColor, root.monitorFocused ? 0.22 : 0.10)
           : "transparent"
-        opacity: root.scratchpadOpen ? 1 : 0.7
+        readonly property real dim: root.scratchpadOpen ? 1 : 0.7
 
         Layout.alignment: Qt.AlignVCenter
         Layout.fillHeight: true
@@ -2265,6 +2274,7 @@ BarWidget {
             text: root.scratchpadLabel
             visible: text !== ""
             color: root.fgColor
+            opacity: scratchpad.dim
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
             font.pixelSize: root.vertical ? Style.font.icon : Style.font.body
           }
@@ -2276,6 +2286,7 @@ BarWidget {
               id: stashedIcon
               required property var modelData
               part: modelData
+              dim: scratchpad.dim
               onListedHovered: (over) => scratchpad.hovered = over
               onActivated: root.toggleScratchpad()
               onMenuRequested: root.openWindowMenu(stashedIcon, modelData.clients, true)
