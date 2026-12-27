@@ -105,10 +105,23 @@ BarWidget {
 
   // The workspace active *on this monitor*, which is not the same as the
   // globally focused workspace once a second monitor exists.
-  readonly property int activeId: {
-    if (root.hyprMonitor && root.hyprMonitor.activeWorkspace) return root.hyprMonitor.activeWorkspace.id
-    return Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.id : -1
+  readonly property int activeId: typeof root.activeKey === "number" ? root.activeKey : -1
+
+  // The same as a pill's id: a number, or "name:<name>" for a workspace that has only a name
+  // (Hyprland gives those no number).
+  readonly property var activeKey: {
+    var ws = root.hyprMonitor && root.hyprMonitor.activeWorkspace ? root.hyprMonitor.activeWorkspace : Hyprland.focusedWorkspace
+    return ws ? root.workspaceKey(ws) : -1
   }
+  function workspaceKey(workspace) {
+    if (!workspace) return -1
+    if (Number(workspace.id) > 0) return Number(workspace.id)
+    // Quickshell can know one by its name alone for a while after it starts.
+    if (/^[1-9][0-9]*$/.test(String(workspace.name || ""))) return Number(workspace.name)
+    return workspace.name ? "name:" + workspace.name : -1
+  }
+  // How a dispatch names it.
+  function workspaceTarget(key) { return typeof key === "string" ? key : String(key) }
 
   // Whether this monitor is the one holding keyboard focus, used to keep the
   // active pill on the other monitors visibly quieter.
@@ -146,12 +159,15 @@ BarWidget {
   }
 
   FileView {
-    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/monitor-workspaces"
+    // Omarchy before 4.6 kept it one folder up.
+    property bool older: false
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state")
+      + (older ? "/omarchy/monitor-workspaces" : "/omarchy/monitors/workspaces")
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
     onLoaded: root.readBlocks(text())
-    onLoadFailed: root.readBlocks("")
+    onLoadFailed: { if (older) root.readBlocks(""); else older = true }
   }
 
   // With blocks on, the range never cuts a monitor's block in half: the
@@ -239,10 +255,11 @@ BarWidget {
   function clientsFor(workspace) {
     if (!workspace) return []
     if (!root.clientsLoaded) return workspace.toplevels ? workspace.toplevels.values : []
+    var key = root.workspaceKey(workspace)
     // Hidden group tabs are still open windows and retain their icons.
     return root.liveClients.filter(function(client) {
-      return client && client.workspace && client.workspace.id === workspace.id &&
-        client.mapped !== false
+      return client && client.workspace && client.mapped !== false &&
+        (key === -1 ? client.workspace.id === workspace.id : root.workspaceKey(client.workspace) === key)
     })
   }
 
@@ -296,9 +313,9 @@ BarWidget {
     var _ = root.revision
     var values = Hyprland.workspaces.values
     for (var i = 0; i < values.length; i++) {
-      if (values[i].id === id) return values[i]
+      if (root.workspaceKey(values[i]) === id) return values[i]
     }
-    return null
+    return typeof id === "string" ? { id: -1, name: id.slice(5), urgent: false } : null
   }
 
   // --- workspace rules, only needed to place empty numbers -----------------
@@ -425,14 +442,16 @@ BarWidget {
     var occupied = []
     var owners = {}
     var known = []
+    var away = []
 
     // Every id is considered here, however high: a workspace with windows on
     // it always gets a pill, whatever numbering the compositor uses.
     // `maxWorkspaceId` only bounds which empty numbers get filled in.
     for (var i = 0; i < values.length; i++) {
       var workspace = values[i]
-      var id = workspace.id
-      if (id <= 0) continue
+      var id = root.workspaceKey(workspace)
+      if (!(id > 0)) continue  // named only: namedKeys
+      if (id !== active && root.hiddenName(workspace.name)) { away.push(id); continue }
 
       var owner = root.monitorNameOf(workspace)
       if (owner !== "" && id <= maxId) {
@@ -457,7 +476,7 @@ BarWidget {
         if (ids.indexOf(occupied[k]) === -1) ids.push(occupied[k])
       }
       ids.sort(root.compareIds)
-      return ids
+      return ids.filter(function(shown) { return away.indexOf(shown) === -1 })
     }
 
     if (!root.showEmpty) return withLive([])
@@ -497,6 +516,33 @@ BarWidget {
     }
     return withLive(filled)
   }
+
+  // Workspaces with a name and no number, after the numbered ones: those with windows, and the one
+  // you are on. Read off the windows, which always say where they are.
+  readonly property var namedKeys: {
+    var _ = root.revision
+    var out = []
+    var active = root.activeKey
+    var add = function(key) {
+      if (typeof key !== "string" || key.indexOf("name:special:") === 0 || out.indexOf(key) !== -1) return
+      if (key !== active && root.hiddenName(key.slice(5))) return
+      out.push(key)
+    }
+    root.liveClients.forEach(function(c) {
+      if (!c || !c.workspace || c.mapped === false) return
+      var on = root.monitorNameById(c.monitor)
+      if (root.perMonitor && root.screenName !== "" && on !== "" && on !== root.screenName) return
+      add(root.workspaceKey(c.workspace))
+    })
+    add(active)
+    return out.sort()
+  }
+  function monitorNameById(id) {
+    var monitors = Hyprland.monitors.values
+    for (var i = 0; i < monitors.length; i++) if (monitors[i].id === id) return String(monitors[i].name)
+    return ""
+  }
+  readonly property var pillKeys: root.visibleIds.concat(root.namedKeys)
 
   // --- scratchpad -----------------------------------------------------------
   // Hyprland keeps special:scratchpad in the workspace list for as long as it
@@ -545,10 +591,11 @@ BarWidget {
   function windowDispatch(address, call) {
     return "hyprctl dispatch " + Util.shellQuote(call.replace("%w", 'window = "address:' + address + '"'))
   }
+  function luaText(text) { return JSON.stringify(String(text)) }  // a workspace can be named anything
   function moveWindow(address, stash) {
-    if (!root.bar || !/^0x[0-9a-fA-F]+$/.test(String(address)) || (!stash && !root.activeId)) return
-    var target = stash ? root.scratchpadName : String(root.activeId)
-    var line = root.windowDispatch(address, 'hl.dsp.window.move({ %w, workspace = "' + target + '", follow = false })')
+    if (!root.bar || !/^0x[0-9a-fA-F]+$/.test(String(address)) || (!stash && root.activeKey === -1)) return
+    var target = stash ? root.scratchpadName : root.workspaceTarget(root.activeKey)
+    var line = root.windowDispatch(address, 'hl.dsp.window.move({ %w, workspace = ' + root.luaText(target) + ', follow = false })')
     if (!stash) line += " && " + root.windowDispatch(address, "hl.dsp.focus({ %w })")
     root.bar.run(line)
   }
@@ -596,14 +643,14 @@ BarWidget {
     root.lookedAt(root.addressKey(client.address))
     var seen = Object.assign({}, root.agentsSeen)
     root.agentsIn(client).forEach(function(a) { if (a.status === "done") seen[a.pane] = a.completion })
-    root.agentsSeen = seen
+    root.agentsWereSeen(seen)
   }
 
-  // The processes playing (or muted) for these windows, by app: one browser's windows share them.
-  function streamsOf(clients, chains) {
+  // The PipeWire nodes playing (or muted) for these windows, by app: one browser's windows share them.
+  function streamsOf(clients, muted) {
     var pids = clients.map(function(c) { return c.pid })
-    return (chains || []).filter(function(chain) { return pids.indexOf(root.chainTarget(chain)) !== -1 })
-      .map(function(chain) { return Number(chain[0]) }).filter(function(pid) { return pid > 1 })
+    return (root.apps.streams || []).filter(function(s) { return s.muted === muted && pids.indexOf(root.chainTarget(s.pids)) !== -1 })
+      .map(function(s) { return Number(s.node) }).filter(function(node) { return node > 0 })
   }
   function playersOf(clients) {
     var keys = clients.map(function(c) { return root.addressKey(c.address) })
@@ -625,7 +672,7 @@ BarWidget {
     var moves = function(c, inner) {
       if (stashed) act("Bring here", "here", c, inner)
       if (stashed || !inner) act(stashed ? "Show in the scratchpad" : "Go to window", "goto", c, inner)
-      if (!stashed && c.workspace && c.workspace.id !== root.activeId) act("Bring here", "here", c, inner)
+      if (!stashed && c.workspace && root.workspaceKey(c.workspace) !== root.activeKey) act("Bring here", "here", c, inner)
       if (!stashed && root.showScratchpad) act("Put in the scratchpad", "stash", c, inner)
     }
     var cls = String(clients[0].class || "")
@@ -648,8 +695,8 @@ BarWidget {
     if (oneApp && root.privateWindowAction(cls)) act("Private window", "private")
     if (clients.some(root.clearable)) act(clients.length > 1 ? "Clear pips" : "Clear pip", "clear")
     if (root.playersOf(clients).length > 0) act("Pause", "pause")
-    if (root.streamsOf(clients, root.apps.sound).length > 0) act("Mute", "mute")
-    if (root.streamsOf(clients, root.apps.muted).length > 0) act("Unmute", "unmute")
+    if (root.streamsOf(clients, false).length > 0) act("Mute", "mute")
+    if (root.streamsOf(clients, true).length > 0) act("Unmute", "unmute")
     if (clients.length === 1) { line(); act("Close", "close", clients[0]) }
     line()
     act("Spacepips settings…", "settings")
@@ -673,8 +720,8 @@ BarWidget {
     else if (row.act === "clear") clients.forEach(root.clearMarks)
     else if (row.act === "pause") root.playersOf(clients).forEach(function(p) { p.pause() })
     else if (row.act === "mute" || row.act === "unmute")
-      root.streamsOf(clients, row.act === "mute" ? root.apps.sound : root.apps.muted).forEach(function(pid) {
-        Quickshell.execDetached({ command: ["wpctl", "set-mute", "-p", String(pid), row.act === "mute" ? "1" : "0"] })
+      root.streamsOf(clients, row.act === "unmute").forEach(function(node) {
+        Quickshell.execDetached({ command: ["wpctl", "set-mute", String(node), row.act === "mute" ? "1" : "0"] })
       })
   }
 
@@ -715,10 +762,6 @@ BarWidget {
   }
   // There is a bar, and so one of these, on every monitor: only the one in use opens its card.
   function openSettingsHere() { if (root.monitorFocused) root.openSettings(strip) }
-  IpcHandler {
-    target: "spacepips"
-    function settings(): void { root.broadcast("openSettingsHere") }
-  }
 
   // Merged into the entry there is, because updateEntryInline replaces it whole. Set here first,
   // so a switch moves on the click and not when the shell has read its file again.
@@ -775,7 +818,8 @@ BarWidget {
 
   FolderListModel {
     id: iconFolder
-    folder: "file://" + root.configFolder + "/icons"
+    // Once Service.qml has made it: the model cannot watch a folder that comes later.
+    folder: root.feed && root.feed.iconsReady ? "file://" + root.configFolder + "/icons" : "file:///nonexistent"
     nameFilters: ["*.svg"]
     showDirs: false
     onStatusChanged: root.readIconFolder()
@@ -816,7 +860,9 @@ BarWidget {
   // window titles can hold anything, so none goes into the prompt.
   readonly property string drawScript: decodeURIComponent(String(Qt.resolvedUrl("draw-icon.py")).replace(/^file:\/\//, ""))
   function drawIcon(cls) {
-    root.bar.run("python3 -I " + [root.drawScript, "start", cls, root.appName(cls)].map(Util.shellQuote).join(" "))
+    // The name only if a desktop entry gives it: the class is the app's own say.
+    var entry = DesktopEntries.heuristicLookup(cls)
+    root.bar.run("python3 -I " + [root.drawScript, "start", cls, entry && entry.name ? String(entry.name) : ""].map(Util.shellQuote).join(" "))
   }
   // The apps with a window open, for the settings card: [{cls, name, drawn}], by name.
   function openApps() {
@@ -856,18 +902,14 @@ BarWidget {
   //   bottom-right = what it wants from you: needs you (or failed) > done or unread > unsaved
   // One mark per corner; hovering the icon lists everything, a click goes to the most
   // important. Sources: agents (herdr-agents.py, app-status.py), Hyprland's urgent hint, the
-  // shell's notifications, PipeWire streams and progress files (app-status.py).
-  readonly property string herdrScript: decodeURIComponent(String(Qt.resolvedUrl("herdr-agents.py")).replace(/^file:\/\//, ""))
-  readonly property string appStatusScript: decodeURIComponent(String(Qt.resolvedUrl("app-status.py")).replace(/^file:\/\//, ""))
-  property var herdr: ({ ok: false, hosts: [], workspaces: {}, agents: [], focusedPane: "" })
-  property var agentsSeen: ({})        // pane -> completion_seq you have looked at
-  property var apps: ({ ok: false, live: [], sound: [], jobs: [], counts: {} })
+  // shell's notifications (Service.qml), PipeWire streams and progress files (app-status.py).
   property var countsSeen: ({})       // source -> count when one of its windows was last focused
   property var urgentWindows: ({})    // address -> true: Hyprland's urgent hint, until focused
   property var unread: ({})           // address -> notifications since the window was last focused
   property var doneUnseen: ({})       // address -> label of a job that ended while you were elsewhere
   property var failedUnseen: ({})     // address -> label of a job that failed while you were elsewhere
   property var jobsRunning: ({})      // address -> {job id: label}: jobs seen running, to notice their end
+  property var jobsEnded: null        // job id -> when it ended, for those already looked at (null: none yet)
   property string focusedAddress: ""
   readonly property int dotSize: Math.max(6, Math.round(Style.font.body * 0.6))
 
@@ -899,11 +941,14 @@ BarWidget {
     var wantsOf = root.wantsByWindow || {}
     for (var k = 0; k < tops.length; k++) {
       var icon = root.iconFor(tops[k])
-      if (groups[icon] === undefined) {
-        groups[icon] = { quiet: [], ready: [], wait: [] }
-        order.push(icon)
+      // By icon, so a browser's channels or two terminals share one; but apps without an icon of
+      // their own only share the stand-in.
+      var group = icon === IconRules.fallback ? icon + root.windowClass(tops[k]) : icon
+      if (groups[group] === undefined) {
+        groups[group] = { icon: icon, quiet: [], ready: [], wait: [] }
+        order.push(group)
       }
-      groups[icon][wantsOf[root.addressKey(tops[k].address)] || "quiet"].push(tops[k])
+      groups[group][wantsOf[root.addressKey(tops[k].address)] || "quiet"].push(tops[k])
     }
     var shownGroups = maxIcons > 0 ? Math.min(order.length, maxIcons) : order.length
     var hidden = 0
@@ -911,7 +956,7 @@ BarWidget {
       ["quiet", "ready", "wait"].forEach(function(state) {
         var group = groups[order[j]][state]
         if (group.length === 0) return
-        if (j < shownGroups) parts.push({ text: order[j], count: group.length, clients: group })
+        if (j < shownGroups) parts.push({ text: groups[order[j]].icon, count: group.length, clients: group })
         else hidden += group.length
       })
     }
@@ -919,49 +964,35 @@ BarWidget {
     return parts
   }
 
-  Process {
-    id: herdrProc
-    command: ["python3", "-I", root.herdrScript]
-    running: root.herdrStatus
-    stdinEnabled: true
-    stdout: SplitParser {
-      onRead: function(line) {
-        var data
-        try { data = JSON.parse(line) } catch (e) { return }
-        if (!data || typeof data !== "object") return
-        if (!data.ok) data = { ok: false, hosts: [], workspaces: {}, agents: [], focusedPane: "" }
-        root.herdr = data
-        root.markAgentsSeen()
-      }
-    }
-    onExited: if (root.herdrStatus) herdrRestart.start()
-  }
-  Timer { id: herdrRestart; interval: 5000; onTriggered: herdrProc.running = root.herdrStatus }
-
-  readonly property string appConfig: JSON.stringify({
-    jobs: root.jobsFolder, claude: root.claudeStatus, counts: root.countApps, custom: root.customCounts
+  // Service.qml: one per shell, read by the widget on every monitor. It gets the settings from here.
+  readonly property var feed: root.bar && root.bar.shell && typeof root.bar.shell.serviceFor === "function"
+    ? root.bar.shell.serviceFor(root.moduleName) : null
+  readonly property string feedConfig: JSON.stringify({
+    apps: root.appStatus, claude: root.claudeStatus, herdr: root.herdrStatus, busy: root.busyStatus,
+    jobs: root.jobsFolder, counts: root.countApps, custom: root.customCounts
   })
-  onAppConfigChanged: if (appsProc.running) { appsRestart.interval = 200; appsProc.running = false }
+  onFeedChanged: if (root.feed) root.feed.config = root.feedConfig
+  onFeedConfigChanged: if (root.feed) root.feed.config = root.feedConfig
 
-  Process {
-    id: appsProc
-    command: ["python3", "-I", root.appStatusScript, root.appConfig]
-    running: root.appStatus
-    stdinEnabled: true
-    stdout: SplitParser {
-      onRead: function(line) {
-        var data
-        try { data = JSON.parse(line) } catch (e) { return }
-        if (!data || typeof data !== "object") return
-        if (!data.ok) data = { ok: false, live: [], sound: [], jobs: [], counts: {} }
-        root.apps = data
-        root.noticeJobs()
-        root.markAgentsSeen()
-      }
-    }
-    onExited: if (root.appStatus) appsRestart.start()
+  readonly property var apps: root.feed ? root.feed.apps
+    : ({ ok: false, live: [], sound: [], streams: [], jobs: [], agents: [], counts: {} })
+  readonly property var herdr: root.feed ? root.feed.herdr
+    : ({ ok: false, hosts: [], servers: [], workspaces: {}, agents: [], focusedPane: "" })
+  onAppsChanged: { root.noticeJobs(); root.markAgentsSeen() }
+  onHerdrChanged: root.markAgentsSeen()
+
+  readonly property var agentsSeen: root.feed ? root.feed.agentsSeen : ({})
+  function agentsWereSeen(next) { if (root.feed) root.feed.agentsSeen = next }
+
+  // Turned off: what was noted goes too, or it would sit there for good.
+  onAppStatusChanged: if (!root.appStatus) {
+    root.urgentWindows = ({})
+    root.unread = ({})
+    root.doneUnseen = ({})
+    root.failedUnseen = ({})
+    root.jobsRunning = ({})
+    root.jobsEnded = null
   }
-  Timer { id: appsRestart; interval: 5000; onTriggered: { interval = 5000; appsProc.running = root.appStatus } }
 
   // Theme colours for the marks, from the theme's colors.toml.
   property var themeColors: ({})
@@ -970,14 +1001,19 @@ BarWidget {
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: {
-      var found = {}
-      var re = /^\s*([a-z_]+)\s*=\s*"(#[0-9a-fA-F]{6})"/gm
-      var m
-      var body = text()
-      while ((m = re.exec(body)) !== null) found[m[1]] = m[2]
-      root.themeColors = found
-    }
+    onLoaded: root.themeColors = root.readColors(text())
+    onLoadFailed: root.themeColors = ({})
+  }
+  // As Omarchy reads the file: quoted either way or not at all, by name or by terminal number.
+  function readColors(body) {
+    var found = {}
+    String(body || "").split("\n").forEach(function(line) {
+      var m = line.match(/^\s*([A-Za-z0-9_-]+)\s*=\s*(["']?)(#[0-9A-Fa-f]{6})\2\s*(?:#.*)?$/)
+      if (m) found[m[1]] = m[3]
+    })
+    var numbered = { red: "color1", green: "color2", yellow: "color3", blue: "color4" }
+    for (var name in numbered) if (!found[name] && found[numbered[name]]) found[name] = found[numbered[name]]
+    return found
   }
   readonly property color waitColor: root.themeColors.yellow || Commons.Color.accent
   readonly property color workColor: root.themeColors.blue ? root.vivid(root.themeColors.blue, 0.54) : root.fgColor
@@ -1037,18 +1073,15 @@ BarWidget {
   }
 
   // Notifications: one counted per window it came from, until that window is focused.
-  // Herdr's and Claude's own notifications are left to the herdr marks.
-  readonly property var notificationService: root.bar && root.bar.shell
-    ? root.bar.shell.firstPartyServiceFor("omarchy.notifications") : null
+  // Herdr's and Claude's own notifications are left to the agents' pips.
   property var notificationKeys: null  // keys already looked at (null until a baseline exists)
   readonly property var notificationSkip: ["herdr", "claude", "omarchy-action", "notify-send"]
 
   Connections {
-    target: root.notificationService
-    function onLiveEntriesChanged() { root.countNotifications() }
-    function onHistoryEntriesChanged() { root.countNotifications() }
+    target: root.feed
+    function onNotificationsChanged() { root.countNotifications() }
+    function onSettingsAsked() { root.openSettingsHere() }
   }
-  onNotificationServiceChanged: root.countNotifications()
 
   // The site of a browser's app window ("chrome-app.hey.com__-Default" -> "app.hey.com"), or "".
   // Chrome and Chromium say chrome-, their relatives their own name.
@@ -1093,19 +1126,20 @@ BarWidget {
     // A web app names its site; so does a page in an ordinary window, which only says which browser.
     if (!found && source) found = match(function(c, cls) { return root.webApp(cls) === source })
     if (!found && icon) found = match(function(c, cls) { return cls === icon || cls.slice(-(icon.length + 1)) === "." + icon })
-    if (!found && app.length >= 3 && !source)
+    // Omarchy names the app itself as the source when there is no site.
+    if (!found && app.length >= 3 && (!source || source === app))
       found = match(function(c, cls) { return cls === app || cls.slice(-(app.length + 1)) === "." + app })
     if (!found && app) found = match(function(c, cls) { return root.isBrowser(app, cls) })
     return found
   }
 
   function countNotifications() {
-    var svc = root.notificationService
-    if (!svc || !svc.liveLoaded || !svc.historyLoaded) return
-    var rows = (svc.liveEntries || []).concat((svc.historyEntries || []).slice(0, 30))
+    if (!root.feed || !root.feed.notificationsReady) return
+    var rows = root.feed.notifications
     var first = root.notificationKeys === null
     var known = first ? {} : root.notificationKeys
-    var next = {}
+    // Kept after a row is gone: on its way from one file to the other it is in neither.
+    var next = Object.keys(known).length > 500 ? {} : Object.assign({}, known)
     var counts = null
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i]
@@ -1205,6 +1239,7 @@ BarWidget {
   readonly property var mediaWindows: {
     var _ = root.liveClients
     var out = {}
+    if (!root.appStatus) return out
     var players = Mpris.players ? Mpris.players.values : []
     for (var i = 0; i < players.length; i++) {
       var key = root.playerWindow(players[i])
@@ -1248,8 +1283,7 @@ BarWidget {
   }
 
   // Counts from apps' own sources: green while a count is above what it was when one of
-  // that app's windows was last focused. HEY's comes from its bar plugin (HEY Plus, or the official one).
-  readonly property var heyService: root.bar && root.bar.shell ? (root.bar.shell.serviceFor("io.github.sinusas.hey-plus") || root.bar.shell.serviceFor("37signals.hey")) : null
+  // that app's windows was last focused.
   readonly property var countSources: {
     var out = {}
     var site = function(host) { return function(cls) { return root.webApp(cls) === host } }
@@ -1270,11 +1304,7 @@ BarWidget {
   function customCount(name) {
     return root.customCounts.filter(function(c) { return c && c.name === name })[0] || null
   }
-  readonly property var currentCounts: {
-    var c = Object.assign({}, root.apps.counts || {})
-    if (root.countSources.hey && root.heyService && root.heyService.unreadCount !== undefined) c.hey = Number(root.heyService.unreadCount) || 0
-    return c
-  }
+  readonly property var currentCounts: root.apps.counts || ({})
   function countFor(client) {
     var cls = String(client.class || "")
     for (var src in root.countSources) {
@@ -1300,8 +1330,7 @@ BarWidget {
   }
   // A custom count starts again from here (app-status.py reads the time).
   function countLookedAt(name) {
-    if (!root.bar || !root.customCount(name)) return
-    root.bar.run("d=\"${XDG_STATE_HOME:-$HOME/.local/state}/spacepips\" && mkdir -p \"$d\" && date -u +%FT%TZ > \"$d/" + name + "-seen\"")
+    if (root.feed && root.customCount(name)) root.feed.countLookedAt(name)
   }
   function countLine(info) {
     var custom = root.customCount(info.source)
@@ -1330,18 +1359,35 @@ BarWidget {
   // window is focused, one that says failed an amber one. A job that just disappears was
   // cancelled: no mark. (None either when it ended in front of you, or was only a busy spell.)
   function noticeJobs() {
-    if (!root.apps.ok) return
+    if (!root.apps.ok || !root.appStatus) return
     var byId = {}
     var all = root.apps.jobs || []
     for (var a = 0; a < all.length; a++) byId[all[a].id] = all[a]
     var running = {}
     var done = null, failed = null
+    var mark = function(key, job, label) {
+      if (job.state === "done") {
+        if (!done) done = Object.assign({}, root.doneUnseen)
+        done[key] = job.doneLabel || label
+      } else if (job.state === "failed") {
+        if (!failed) failed = Object.assign({}, root.failedUnseen)
+        failed[key] = job.label || label
+      }
+    }
+    // One that began and ended between two looks was never seen running: it is new by its time.
+    var ended = {}, fresh = {}
+    all.forEach(function(job) {
+      if (job.at === undefined) return
+      ended[job.id] = job.at
+      if (root.jobsEnded && root.jobsEnded[job.id] !== job.at) fresh[job.id] = true
+    })
     for (var i = 0; i < root.liveClients.length; i++) {
       var c = root.liveClients[i]
       if (!c) continue
       var key = root.addressKey(c.address)
       var jobs = root.jobsFor(c)
       for (var j = 0; j < jobs.length; j++) {
+        if (fresh[jobs[j].id] && key !== root.focusedAddress) mark(key, jobs[j], "Finished")
         if (jobs[j].state !== "running" || jobs[j].kind === "busy" || jobs[j].live) continue
         if (!running[key]) running[key] = {}
         running[key][jobs[j].id] = jobs[j].doneLabel || jobs[j].label || "Finished"
@@ -1350,16 +1396,11 @@ BarWidget {
       for (var id in before) {
         var now = byId[id]
         if (!now || key === root.focusedAddress) continue
-        if (now.state === "done") {
-          if (!done) done = Object.assign({}, root.doneUnseen)
-          done[key] = now.doneLabel || before[id]
-        } else if (now.state === "failed") {
-          if (!failed) failed = Object.assign({}, root.failedUnseen)
-          failed[key] = now.label || before[id]
-        }
+        mark(key, now, before[id])
       }
     }
     root.jobsRunning = running
+    root.jobsEnded = ended
     if (done) root.doneUnseen = done
     if (failed) root.failedUnseen = failed
   }
@@ -1442,7 +1483,7 @@ BarWidget {
         if (!next) next = Object.assign({}, root.agentsSeen)
         next[a.pane] = a.completion
       })
-      if (next) root.agentsSeen = next
+      if (next) root.agentsWereSeen(next)
       return
     }
   }
@@ -1532,7 +1573,7 @@ BarWidget {
       if (media === "playing" || (root.streamPids.sound[c.pid] && media !== "paused")) {
         setDoing("sound"); lines.push("Playing sound" + name)
       }
-      if (root.streamsOf([c], root.apps.muted).length > 0 && lines.indexOf("Muted") === -1) lines.push("Muted")
+      if (root.streamsOf([c], true).length > 0 && lines.indexOf("Muted") === -1) lines.push("Muted")
       if (root.unsaved(c)) { setWants("unsaved"); lines.push("Unsaved changes" + name); take("unsaved", 5, win) }
     }
     return { doing: doing || "", wants: wants || "", progress: progress, lines: lines, target: target }
@@ -1553,8 +1594,9 @@ BarWidget {
   readonly property var wantsByWindow: JSON.parse(root.wantsText)
 
   // Windows on hiddenWorkspaces that want you; empty nearly always, and then nothing is drawn.
-  function hiddenEntry(client) {
-    var name = String(client && client.workspace ? client.workspace.name || "" : "")
+  function hiddenEntry(client) { return root.hiddenName(client && client.workspace ? client.workspace.name : "") }
+  function hiddenName(workspaceName) {
+    var name = String(workspaceName || "")
     var entries = root.hiddenWorkspaces || []
     for (var i = 0; i < entries.length; i++)
       if (name !== "" && (entries[i] === name || (entries[i] && entries[i].name === name))) return entries[i]
@@ -1598,7 +1640,7 @@ BarWidget {
     if (!root.bar || !client) return
     var entry = root.hiddenEntry(client)
     if (entry && entry.show) root.bar.run(String(entry.show))
-    else root.activateMarks(client.workspace ? client.workspace.id : 0, marks)
+    else root.activateMarks(root.workspaceKey(client.workspace), marks)
   }
 
   function activateMarks(workspaceId, marks) {
@@ -1765,6 +1807,13 @@ BarWidget {
     }
   }
 
+  // Side by side, or one below the other on a bar at the side of the screen.
+  component Line: Grid {
+    columns: root.vertical ? 1 : 999
+    horizontalItemAlignment: Grid.AlignHCenter
+    verticalItemAlignment: Grid.AlignVCenter
+  }
+
   // One app icon with its marks and ×N count: a part from iconParts / groupParts.
   component IconCell: Item {
     id: iconCell
@@ -1786,8 +1835,10 @@ BarWidget {
     readonly property real markRoom: iconCell.badged ? root.dotSize / 2 : 0
     readonly property real countX: glyph.implicitWidth + (iconCell.badged ? iconCell.markRoom + 1 : 0)
 
-    implicitWidth: count.visible ? iconCell.countX + count.implicitWidth : glyph.implicitWidth + iconCell.markRoom
-    implicitHeight: glyph.implicitHeight
+    // On a bar at the side the count goes under the icon: there is no room beside it.
+    implicitWidth: root.vertical ? glyph.implicitWidth
+      : count.visible ? iconCell.countX + count.implicitWidth : glyph.implicitWidth + iconCell.markRoom
+    implicitHeight: glyph.implicitHeight + (root.vertical && count.visible ? Math.round(count.implicitHeight * 0.55) : 0)
 
     // An icon of your own is an SVG: the glyph then only lends it its size.
     readonly property string svg: String(iconCell.part.text).indexOf("svg:") === 0
@@ -1846,8 +1897,8 @@ BarWidget {
     Text {
       id: count
       visible: iconCell.part.count > 1
-      x: iconCell.countX
-      anchors.baseline: glyph.baseline
+      x: root.vertical ? (glyph.implicitWidth - implicitWidth) / 2 : iconCell.countX
+      y: glyph.baselineOffset - baselineOffset + (root.vertical ? Math.round(implicitHeight * 0.55) : 0)
       text: root.countText(iconCell.part.count)
       color: glyph.color
       textFormat: Text.RichText
@@ -1913,7 +1964,7 @@ BarWidget {
       }
       onContainsMouseChanged: { iconCell.listedHovered(containsMouse); syncTip() }
       onTipTextChanged: if (containsMouse) syncTip()
-      Component.onDestruction: if (root.bar) root.bar.hideTooltip(marksArea)
+      Component.onDestruction: if (root && root.bar) root.bar.hideTooltip(marksArea)
       onClicked: (mouse) => {
         if (mouse.button === Qt.RightButton) iconCell.menuRequested()
         else iconCell.activated(iconCell.marks)
@@ -1924,13 +1975,14 @@ BarWidget {
   // Global ids are what Hyprland dispatches on; the label is the only thing
   // local numbering touches.
   function displayWorkspaceId(id) {
+    if (typeof id === "string") return id.slice(5, 5 + (root.vertical ? 2 : 12))
     return root.localWorkspaceNumbers ? ((id - 1) % root.workspacesPerMonitor) + 1 : id
   }
 
   function focusWorkspace(id) {
     windowMenu.open = false
     var workspace = root.workspaceById(id)
-    if (workspace) {
+    if (workspace && typeof id !== "string") {
       workspace.activate()
       return
     }
@@ -1944,12 +1996,12 @@ BarWidget {
       root.bar.run("hyprctl dispatch " + Util.shellQuote('o.workspaces.focus(' + slot + ', "' + root.screenName + '")'))
       return
     }
-    root.bar.run("hyprctl dispatch " + Util.shellQuote('hl.dsp.focus({ workspace = "' + id + '" })'))
+    root.bar.run("hyprctl dispatch " + Util.shellQuote('hl.dsp.focus({ workspace = ' + root.luaText(root.workspaceTarget(id)) + ' })'))
   }
 
   // --- layout --------------------------------------------------------------
   implicitWidth: root.vertical ? root.barSize : strip.implicitWidth + root.trailingGap
-  implicitHeight: strip.implicitHeight
+  implicitHeight: strip.implicitHeight + (root.vertical ? Style.spaceReal(8) : 0)
 
   Item { id: menuAnchor }
 
@@ -1973,9 +2025,15 @@ BarWidget {
       Keys.onEscapePressed: windowMenu.open = false
     }
 
+    Flickable {
+      anchors.fill: parent
+      contentHeight: windowMenuColumn.implicitHeight
+      clip: true
+      boundsBehavior: Flickable.StopAtBounds
+
     Column {
       id: windowMenuColumn
-      anchors.fill: parent
+      width: parent.width
 
       Repeater {
         model: root.menuRows
@@ -2061,6 +2119,7 @@ BarWidget {
         }
       }
     }
+    }
   }
 
   Item {
@@ -2069,7 +2128,7 @@ BarWidget {
     anchors.right: root.vertical ? parent.right : undefined
     anchors.top: parent.top
     anchors.bottom: root.vertical ? undefined : parent.bottom
-    anchors.topMargin: root.vertical ? Style.spaceReal(80) : Style.spaceReal(4)
+    anchors.topMargin: Style.spaceReal(4)
     anchors.bottomMargin: root.vertical ? 0 : Style.spaceReal(4)
     implicitWidth: grid.implicitWidth + Style.spaceReal(8)
     implicitHeight: grid.implicitHeight + Style.spaceReal(8)
@@ -2081,20 +2140,20 @@ BarWidget {
       anchors.right: parent.right
       anchors.rightMargin: Style.spaceReal(4)
       anchors.verticalCenter: parent.verticalCenter
-      columns: root.vertical ? 1 : Math.max(1, root.visibleIds.length + (root.scratchpadVisible ? 1 : 0) + (root.hiddenParts.length > 0 ? 1 : 0))
+      columns: root.vertical ? 1 : Math.max(1, root.pillKeys.length + (root.scratchpadVisible ? 1 : 0) + (root.hiddenParts.length > 0 ? 1 : 0))
       columnSpacing: root.vertical ? 0 : Style.spaceReal(4)
       rowSpacing: root.vertical ? Style.spaceReal(4) : 0
 
       Repeater {
-        model: root.visibleIds
+        model: root.pillKeys
 
         Rectangle {
           id: pill
-          required property int modelData
+          required property var modelData
 
-          readonly property int workspaceId: pill.modelData
+          readonly property var workspaceId: pill.modelData
           readonly property var workspace: root.workspaceById(pill.workspaceId)
-          readonly property bool active: pill.workspaceId === root.activeId
+          readonly property bool active: pill.workspaceId === root.activeKey
           readonly property bool urgent: pill.workspace !== null && pill.workspace.urgent === true
           property bool hovered: false
           property bool dotsHovered: false
@@ -2112,10 +2171,9 @@ BarWidget {
           implicitWidth: root.vertical ? (root.barSize - Style.spaceReal(8)) : content.implicitWidth + Style.spaceReal(16)
           implicitHeight: root.vertical ? content.implicitHeight + Style.spaceReal(10) : root.barSize - Style.spaceReal(8)
 
-          Row {
+          Line {
             id: content
             anchors.centerIn: parent
-            clip: true
             spacing: Style.spaceReal(3)
 
             Text {
@@ -2127,15 +2185,14 @@ BarWidget {
 
             // One cell per icon, so each can carry its own dots (see "app status corners").
             // Hovering an icon with dots lists everything; a click goes to the most important.
-            Row {
+            Line {
               id: iconRow
               readonly property var parts: {
                 var _ = root.liveClients
                 return root.iconParts(pill.workspace)
               }
               visible: parts.length > 0
-              anchors.verticalCenter: parent.verticalCenter
-              spacing: spaceMetrics.advanceWidth
+              spacing: root.vertical ? Style.spaceReal(3) : spaceMetrics.advanceWidth
 
               TextMetrics {
                 id: spaceMetrics
@@ -2197,10 +2254,9 @@ BarWidget {
           : scratchpadContent.implicitWidth + Style.spaceReal(16)
         implicitHeight: root.vertical ? scratchpadContent.implicitHeight + Style.spaceReal(10) : root.barSize - Style.spaceReal(8)
 
-        Row {
+        Line {
           id: scratchpadContent
           anchors.centerIn: parent
-          clip: true
           spacing: Style.spaceReal(3)
 
           Text {
@@ -2257,7 +2313,7 @@ BarWidget {
           : hiddenRow.implicitWidth + Style.spaceReal(16)
         implicitHeight: root.vertical ? hiddenRow.implicitHeight + Style.spaceReal(10) : root.barSize - Style.spaceReal(8)
 
-        Row {
+        Line {
           id: hiddenRow
           anchors.centerIn: parent
           spacing: Style.spaceReal(7)

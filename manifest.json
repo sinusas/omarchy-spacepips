@@ -7,9 +7,11 @@
   "license": "MIT",
   "description": "Your workspaces in the Omarchy bar, with small pips on the app icons for what is working, finished or waiting for you: coding agents, downloads, renders, unread messages, a live microphone.",
   "kinds": [
+    "service",
     "bar-widget"
   ],
   "entryPoints": {
+    "service": "Service.qml",
     "barWidget": "Workspaces.qml"
   },
   "barWidget": {
