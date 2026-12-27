@@ -3,9 +3,9 @@
   "id": "io.github.sinusas.spacepips",
   "name": "Spacepips",
   "version": "1.0.0",
-  "author": "Kevin Sinusas, from Decent Workspaces by TheTrueFerret",
+  "author": "Kevin Sinusas",
   "license": "MIT",
-  "description": "Your workspaces in the Omarchy bar, with small pips on the app icons for what is working, finished or waiting for you: coding agents, downloads, renders, unread messages, a live microphone.",
+  "description": "Your workspaces in the Omarchy bar, with small pips on the app icons for what is working, finished or waiting for you: coding agents, downloads, renders, unread messages, a live microphone. Built on Decent Workspaces.",
   "kinds": [
     "service",
     "bar-widget"
