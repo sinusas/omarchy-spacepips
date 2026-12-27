@@ -43,9 +43,11 @@ Item {
   // Held: kept off for a moment before it starts again. Nothing else may set `running`, which
   // would undo the binding and with it the settings' switches.
   property bool appsHeld: false
+  property string appsGiven: ""  // the settings the running one has
   onAppsConfigChanged: {
     root.apps = root.stillWanted(root.apps)
-    if (appsProc.running) { appsRestart.interval = 100; root.appsHeld = true }
+    // Not when it is only just starting: it has been given nothing yet, and will get these.
+    if (root.appsGiven !== "" && root.appsGiven !== root.appsConfig) { appsRestart.interval = 100; root.appsHeld = true }
   }
   // Without what was switched off, whether or not its helper has noticed yet.
   function stillWanted(data) {
@@ -61,7 +63,7 @@ Item {
     running: root.appsWanted && !root.appsHeld
     stdinEnabled: true
     // Not as an argument, which every program can read: a custom count can hold something private.
-    onStarted: write(root.appsConfig + "\n")
+    onStarted: { root.appsGiven = root.appsConfig; write(root.appsConfig + "\n") }
     stdout: SplitParser {
       onRead: function(line) {
         var data = root.parsed(line)
@@ -69,6 +71,7 @@ Item {
       }
     }
     onExited: {
+      root.appsGiven = ""
       if (!root.appsWanted) appsRestart.interval = 100
       root.appsHeld = true
       appsRestart.restart()
