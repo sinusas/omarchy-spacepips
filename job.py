@@ -20,8 +20,11 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 
 DIR = os.path.expanduser(os.environ.get("SPACEPIPS_JOBS") or "~/.cache/spacepips/jobs")
+KEEP = 600  # seconds a finished job counts (app-status.py)
 
 
 def path(job):
@@ -32,19 +35,43 @@ def path(job):
 
 def write(job, pid, fraction, label, state):
     os.makedirs(DIR, exist_ok=True)
-    tmp = path(job) + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump({"pid": pid, "fraction": fraction, "label": label[:80],
+    sweep()
+    # A name of its own for the unfinished file: two writers of one job must not mix.
+    fd, tmp = tempfile.mkstemp(dir=DIR, prefix="." + job + "-", suffix=".tmp")
+    with os.fdopen(fd, "w") as f:
+        json.dump({"by": "job.py", "pid": pid, "fraction": fraction, "label": label[:80],
                    "doneLabel": label[:80], "state": state}, f)
     os.replace(tmp, path(job))
 
 
+def sweep():
+    """Remove our own files that no longer count. The bar never removes any."""
+    for name in os.listdir(DIR):
+        file = os.path.join(DIR, name)
+        try:
+            if not name.endswith(".json") or os.path.getsize(file) > 65536:
+                continue
+            with open(file) as f:
+                data = json.load(f)
+                age = time.time() - os.fstat(f.fileno()).st_mtime
+            if not isinstance(data, dict) or data.get("by") != "job.py":
+                continue
+            if age > KEEP if data.get("state") in ("done", "failed") else not os.path.exists("/proc/%d" % data["pid"]):
+                os.remove(file)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+
+
 def main(argv):
     pid = os.getppid()
-    if "--pid" in argv:
-        i = argv.index("--pid")
-        pid = int(argv[i + 1])
-        del argv[i:i + 2]
+    # What comes after "--" is the command's own, --pid included.
+    ours = argv[:argv.index("--")] if "--" in argv else argv
+    if "--pid" in ours:
+        i = ours.index("--pid")
+        if not (len(ours) > i + 1 and ours[i + 1].isdigit()):
+            sys.exit("job.py: --pid needs a process number")
+        pid = int(ours[i + 1])
+        argv = argv[:i] + argv[i + 2:]
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0

@@ -50,8 +50,12 @@ class ClaudeSessions(Folder):
             self.say(state)
             agent, = claude.agents(status.proc_table())
             seen.append((agent["status"], agent["completion"]))
-        self.assertEqual(seen, [("idle", 0), ("working", 0), ("blocked", 0), ("working", 0), ("done", 1), ("done", 1),
-                                ("working", 1), ("done", 2)])
+        self.assertEqual([s for s, _ in seen], ["idle", "working", "blocked", "working", "done", "done", "working", "done"])
+        times = [c for _, c in seen]
+        self.assertEqual(times[:4], [0, 0, 0, 0])
+        self.assertEqual(times[4], times[5])   # the same turn
+        self.assertGreater(times[7], times[4])
+        self.assertGreater(times[4], 1.7e12)   # a time: a restarted helper never repeats one
         self.assertEqual(agent["title"], "Fix the build")
         self.assertEqual(agent["pids"][0], os.getpid())
 
@@ -117,6 +121,15 @@ class Jobs(Folder):
         self.assertEqual(sorted(jobs), ["a", "over"])
         self.assertEqual(jobs["a"]["fraction"], 0.5)
         self.assertEqual(jobs["over"]["state"], "done")
+        self.assertIn("at", jobs["over"])
+
+    def test_no_file_is_ever_removed(self):
+        self.job("notes", title="Mine", items=[1, 2])
+        self.job("gone", pid=2 ** 22 + 1)
+        self.job("package", pid="x", state="done")
+        before = sorted(os.listdir(self.dir))
+        self.assertEqual(status.read_jobs(time.time() + 9999, self.dir), [])
+        self.assertEqual(sorted(os.listdir(self.dir)), before)
 
 
 class JobCommand(Folder):
@@ -128,6 +141,95 @@ class JobCommand(Folder):
         self.assertEqual(self.run_job("run", "Good", "--", "true"), (0, ["done"]))
         self.assertEqual(self.run_job("run", "Bad", "--", "false")[0], 1)
         self.assertEqual(sorted(j["state"] for j in status.read_jobs(time.time(), self.dir)), ["done", "failed"])
+        self.assertEqual([n for n in os.listdir(self.dir) if not n.endswith(".json")], [])
+
+    def test_the_commands_own_pid_option(self):
+        out = subprocess.run([sys.executable, os.path.join(HERE, "..", "job.py"), "run", "Echo", "--", "echo", "tool", "--pid", "123"],
+                             env={**os.environ, "SPACEPIPS_JOBS": self.dir}, capture_output=True, text=True).stdout
+        self.assertEqual(out, "tool --pid 123\n")
+        self.assertNotEqual(self.run_job("set", "x", "0.5", "--pid")[0], 0)
+        self.assertNotEqual(self.run_job("set", "x", "0.5", "--pid", "me")[0], 0)
+
+    def test_it_clears_up_after_itself_only(self):
+        ours, theirs = self.dir + "/run-1.json", self.dir + "/theirs.json"
+        for path, by in ((ours, {"by": "job.py"}), (theirs, {})):
+            with open(path, "w") as f:
+                json.dump({"pid": 2 ** 22 + 1, "state": "running", **by}, f)
+        self.run_job("set", "new", "0.5", "--pid", str(os.getpid()))
+        self.assertEqual(sorted(os.listdir(self.dir)), ["new.json", "theirs.json"])
+
+
+class Commands(Folder):
+    """With stand-ins for the programs that app-status.py starts."""
+
+    def setUp(self):
+        super().setUp()
+        self.path = os.environ["PATH"]
+        os.environ["PATH"] = self.dir + ":" + self.path
+        self.addCleanup(os.environ.__setitem__, "PATH", self.path)
+
+    def program(self, name, script):
+        with open(f"{self.dir}/{name}", "w") as f:
+            f.write("#!/bin/sh\n" + script + "\n")
+        os.chmod(f"{self.dir}/{name}", 0o755)
+
+    def test_counts(self):
+        self.program("gh", "echo 100; echo 100; echo 7")
+        self.program("omarchy-shell", '[ "$1" = 37signals.hey ] && echo 4')
+        counts = status.Counts(["hey", "github"], [])
+        self.assertEqual([read() for _, _, read in counts.sources], [4, 207])
+        self.program("gh", "exit 1")
+        self.assertRaises(ValueError, counts.github)
+
+    def test_a_source_that_fails_leaves_the_other(self):
+        def missing():
+            raise FileNotFoundError("pw-dump")
+        kept = status.Kept(missing)
+        kept.start()
+        self.assertIsNone(kept.source)
+        self.assertGreater(kept.next, time.monotonic())
+        kept.feed()
+        kept.stop()
+
+    def test_broken_output_starts_afresh(self):
+        self.program("pw-dump", r"printf '[\n  { broken\n]\n'; exec sleep 30")
+        streams = status.Streams()
+        self.addCleanup(streams.close)
+        time.sleep(0.3)
+        self.assertFalse(streams.feed())
+
+    def test_nothing_is_left_running(self):
+        self.program("pw-dump", f"echo $$ >> {self.dir}/pids; exec sleep 60")
+        self.program("dbus-monitor", f"echo $$ >> {self.dir}/pids; exec sleep 60")
+        config = json.dumps({"apps": True, "claude": False, "busy": False, "jobs": self.dir})
+        for stop in ("terminate", "kill", "stdin"):
+            if stop == "kill" and not shutil.which("setpriv"):
+                continue
+            bar = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "..", "app-status.py"), config],
+                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+            pids = []
+            deadline = time.monotonic() + 8
+            while len(pids) < 2 and time.monotonic() < deadline:
+                time.sleep(0.1)
+                if os.path.exists(self.dir + "/pids"):
+                    with open(self.dir + "/pids") as f:
+                        pids = [int(n) for n in f.read().split()]
+            self.assertEqual(len(pids), 2, stop)
+            bar.stdin.close() if stop == "stdin" else getattr(bar, stop)()
+            bar.wait(8)
+            bar.stdin.close()
+            time.sleep(0.3)
+            self.assertEqual([p for p in pids if os.path.exists(f"/proc/{p}")], [], stop)
+            os.remove(self.dir + "/pids")
+
+
+class AbandonedDownloads(Folder):
+    def test_the_search_backs_off(self):
+        path = self.dir + "/x.part"
+        open(path, "w").close()
+        downloads = status.Downloads()
+        self.assertEqual([downloads.unasked(path) for _ in range(3)], [True, False, False])
+        self.assertFalse(downloads.unasked(self.dir + "/gone.part"))
 
 
 class Drawing(Folder):

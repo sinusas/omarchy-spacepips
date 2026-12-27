@@ -7,12 +7,14 @@ Prints one JSON line whenever it changes:
    "live":  [{"pids": [pid, parent, ...], "what": ["mic", "camera"]}],  # one per process capturing
                                          # mic, camera, screen or computer audio
    "sound": [[pid, parent, ...], ...],   # one chain per process playing audible sound
-   "muted": [[pid, parent, ...], ...],   # one per process whose playback is muted
+   "streams": [{"node": 61, "pids": [...], "muted": false}],  # playback that is heard or muted, by PipeWire
+                                         # node: muting must not touch the same program's microphone
    "jobs":  [{"id": "...", "pids": [pid, parent, ...], "kind": "progress" | "download" | "launcher" | "busy",
               "fraction": 0.42 | null, "label": "Frame 3/10", "doneLabel": "Render finished",
-              "state": "running" | "done" | "failed", "desktop": "darktable", "count": 0, "urgent": false}],
+              "state": "running" | "done" | "failed", "at": when that was written (jobs folder only),
+              "desktop": "darktable", "count": 0, "urgent": false}],
    "agents": [{"pane": "claude:<session>", "pids": [pid, parent, ...], "agent": "claude",
-               "status": "working" | "blocked" | "done" | "idle", "title": "...", "completion": 2}],
+               "status": "working" | "blocked" | "done" | "idle", "title": "...", "completion": 1798394400000}],  # when it last finished, 0 = not seen to
    "counts": {"github": 2, "fizzy": 0}}
 
 Each chain starts at the process that opened the stream (wrote the progress file, holds the
@@ -34,8 +36,9 @@ Sources:
      "expires": epoch seconds (for a writer with no lasting process: instead of "pid"),
      "windowClass" / "windowTitle": regexes naming the window (instead of the pid's chain),
      "live": true (red), "wants": "wait" | "ready" (amber / green, with the label as its line)}
-  A running file whose pid is gone or that has expired is removed; done and failed ones stay
-  10 minutes, also after their writer has exited.
+  A running file whose pid is gone or that has expired no longer counts; done and failed ones do
+  for 10 minutes, also after their writer has exited. Files are never removed or changed here: the
+  folder can be any folder. Whoever writes them cleans up (job.py does).
 - Claude Code: ~/.claude/sessions/<pid>.json, one per running session (its own file, not a
   documented one): "busy" = working, "waiting" = needs an answer, otherwise its turn is over.
 - Downloads in progress: *.part (Firefox and its relatives, yt-dlp), *.crdownload (Chromium and
@@ -44,11 +47,12 @@ Sources:
 - The "dock progress" broadcast (com.canonical.Unity.LauncherEntry over D-Bus; darktable
   sends it): progress, count and urgent per app.
 - CPU: a window whose processes use most of a core for 10 s straight is "busy".
-- Counts, only those the settings ask for: unread GitHub (gh) and Fizzy (fizzy) notifications
-  every 5 minutes, and the commands of customCounts.
+- Counts, only those the settings ask for: new HEY email from its bar plugin every minute, unread
+  GitHub (gh) and Fizzy (fizzy) notifications every 5, and the commands of customCounts.
 
-The settings come as one JSON argument: {"jobs": folder, "claude": bool, "counts": ["github"],
-"custom": [{"name", "command": [...], "minutes"}]}.
+The settings come as one JSON argument: {"apps": bool, "claude": bool, "busy": bool, "jobs": folder,
+"counts": ["github"], "custom": [{"name", "command": [...], "minutes"}]}. Without "apps" only Claude Code
+is looked at. A source that fails (no PipeWire, no session bus) is tried again later; the others go on.
 
 Exits when the bar closes its stdin.
 """
@@ -58,6 +62,8 @@ import json
 import os
 import re
 import select
+import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -73,7 +79,9 @@ PLAYBACK = ("Stream/Output/Audio",)
 PARTIAL = (".part", ".crdownload", ".opdownload")
 BUSY_ON, BUSY_OFF = 0.8, 0.3     # cores
 BUSY_AFTER, BUSY_CLEAR = 10.0, 6.0  # seconds
-COUNTS_EVERY = 5  # minutes
+COUNTS_EVERY = {"hey": 1, "github": 5, "fizzy": 5}  # minutes
+MAX_JOB_FILE = 64 * 1024
+MAX_PENDING = 32 * 1024 * 1024  # of pw-dump output that does not parse yet
 TICK = os.sysconf("SC_CLK_TCK")
 UID = os.getuid()
 
@@ -181,8 +189,11 @@ def read_jobs(now, folder=JOBS_DIR):
         path = os.path.join(folder, name)
         try:
             with open(path) as f:
+                st = os.fstat(f.fileno())
+                if st.st_size > MAX_JOB_FILE:
+                    continue
                 data = json.load(f)
-            age = now - os.stat(path).st_mtime
+            age = now - st.st_mtime
         except (OSError, ValueError):
             continue
         if not isinstance(data, dict):
@@ -201,10 +212,6 @@ def read_jobs(now, folder=JOBS_DIR):
         else:
             valid = alive(pid) if pid else expires > now
         if not valid:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
             continue
         fraction = data.get("fraction")
         try:
@@ -218,6 +225,8 @@ def read_jobs(now, folder=JOBS_DIR):
         for key in ("windowClass", "windowTitle"):
             if isinstance(data.get(key), str) and data[key]:
                 entry[key] = data[key][:200]
+        if state in ("done", "failed"):
+            entry["at"] = round(st.st_mtime, 3)
         if data.get("live") is True:
             entry["live"] = True
         if data.get("wants") in ("wait", "ready"):
@@ -269,6 +278,21 @@ class Downloads:
         self.owner = {}  # path -> pid
         self.inode = {}  # path -> inode, to find the finished file under its final name
         self.ended = {}  # path -> (finished job, time)
+        self.asked = {}  # path nobody holds -> (size and time it had, when we looked)
+
+    def unasked(self, path):
+        """Whether to look for the holder of a file that had none: looking goes through every open
+        file, and an abandoned download never gets one. Soon when it changed, else once a minute."""
+        try:
+            st = os.stat(path)
+        except OSError:
+            return False
+        now, what = time.monotonic(), (st.st_size, st.st_mtime_ns)
+        was, when = self.asked.get(path, (None, 0.0))
+        if was is not None and now - when < (60 if what == was else 5):
+            return False
+        self.asked[path] = (what, now)
+        return True
 
     def holders(self, paths, table):
         wanted = set(paths)
@@ -296,7 +320,8 @@ class Downloads:
         except OSError:
             names = []
         paths = [os.path.join(self.dir, n) for n in names]
-        missing = [p for p in paths if not alive(self.owner.get(p, 0))]
+        self.asked = {p: a for p, a in self.asked.items() if p in paths}
+        missing = [p for p in paths if not alive(self.owner.get(p, 0)) and self.unasked(p)]
         if missing:
             self.owner.update(self.holders(missing, table))
         now = time.monotonic()
@@ -336,6 +361,8 @@ class Lines:
     """A subprocess whose stdout is read line by line without blocking."""
 
     def __init__(self, argv):
+        if shutil.which("setpriv"):  # it ends with us, even if we are killed
+            argv = ["setpriv", "--pdeathsig", "TERM", *argv]
         self.proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         os.set_blocking(self.proc.stdout.fileno(), False)
         self.buf = b""
@@ -358,10 +385,48 @@ class Lines:
         return [l.decode("utf-8", "replace") for l in lines]
 
     def close(self):
+        self.proc.terminate()
         try:
-            self.proc.terminate()
+            self.proc.wait(1)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+        self.proc.stdout.close()
+
+
+class Kept:
+    """A monitor that is started again after it ends or cannot start, without holding up the rest."""
+
+    def __init__(self, make):
+        self.make, self.source = make, None
+        self.next, self.wait, self.began = 0.0, 3.0, 0.0
+
+    def fileno(self):
+        return self.source.fileno()
+
+    def start(self):
+        now = time.monotonic()
+        if self.source or now < self.next:
+            return
+        try:
+            self.source, self.began = self.make(), now
         except OSError:
-            pass
+            self.later()
+
+    def later(self):
+        now = time.monotonic()
+        self.wait = 3.0 if self.began and now - self.began > 60 else min(self.wait * 2, 300.0)
+        self.next = now + self.wait
+
+    def feed(self):
+        if self.source and not self.source.feed():
+            self.stop()
+            self.later()
+
+    def stop(self):
+        if self.source:
+            self.source.close()
+            self.source = None
 
 
 class Streams(Lines):
@@ -390,6 +455,10 @@ class Streams(Lines):
             try:
                 batch, end = self.decoder.raw_decode(text)
             except ValueError:
+                # The rest is still to come, unless the array is closed already (only its own
+                # bracket stands at the start of a line): then it is broken, so start afresh.
+                if "\n]\n" in text or len(text) > MAX_PENDING:
+                    return False
                 self.text = text
                 break
             self.text = text[end:]
@@ -455,28 +524,32 @@ class Streams(Lines):
                 out.setdefault(pid, set()).add(self.captured(oid))
         return out
 
-    def muted(self):
-        """pids with a muted playback stream, playing or not."""
-        return self.pids(PLAYBACK, muted_only=True)
+    def playback(self):
+        """[(node, pid, muted)] for playback that is heard, or muted (playing or not)."""
+        out = []
+        for oid, node in self.nodes.items():
+            if node["props"].get("media.class") not in PLAYBACK:
+                continue
+            muted = bool(node.get("vol", {}).get("mute"))
+            pid = self.pid(node)
+            if pid and (muted or (node["state"] == "running" and node["audible"])):
+                out.append((oid, pid, muted))
+        return sorted(out)
 
-    def pids(self, classes, audible_only=False, only=None, muted_only=False):
+    def pid(self, node):
+        props = node["props"]
+        try:
+            return int(props.get("application.process.id") or self.clients.get(props.get("client.id")) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def pids(self, classes, audible_only=False, only=None):
         out = set()
         for node in self.nodes.values() if only is None else [self.nodes[only]]:
-            props = node["props"]
-            if props.get("media.class") not in classes:
+            if node["props"].get("media.class") not in classes or node["state"] != "running":
                 continue
-            if muted_only:
-                if not node.get("vol", {}).get("mute"):
-                    continue
-            elif node["state"] != "running":
-                continue
-            if audible_only and not node["audible"]:
-                continue
-            pid = props.get("application.process.id") or self.clients.get(props.get("client.id"))
-            try:
-                out.add(int(pid or 0))
-            except (TypeError, ValueError):
-                pass
+            if not audible_only or node["audible"]:
+                out.add(self.pid(node))
         out.discard(0)
         return out
 
@@ -696,7 +769,9 @@ class Claude:
             status = "working" if said == "busy" else "blocked" if said == "waiting" else was["status"]
             completion = was["completion"]
             if said not in ("busy", "waiting") and was["status"] in ("working", "blocked"):
-                status, completion = "done", completion + 1
+                # A time and not a number of turns: that would start again with this program, and
+                # look like one the bar has seen.
+                status, completion = "done", max(completion + 1, int(time.time() * 1000))
             title, read = was["title"], was["read"]
             if time.monotonic() - read > (60 if title else 5) or not read or status != was["status"]:
                 title, read = self.title(sid) or title, time.monotonic()
@@ -714,7 +789,7 @@ class Counts(threading.Thread):
         super().__init__(daemon=True)
         self.counts = {}
         self.since = {}  # custom count -> the "last looked at" time it was counted from
-        self.sources = [(n, COUNTS_EVERY, getattr(self, n)) for n in names if n in ("github", "fizzy")]
+        self.sources = [(n, COUNTS_EVERY[n], getattr(self, n)) for n in names if n in COUNTS_EVERY]
         self.custom = set()
         for c in custom:
             name, command = c.get("name"), c.get("command")
@@ -768,8 +843,22 @@ class Counts(threading.Thread):
             raise ValueError(out.stderr[:200])
         return json.loads(out.stdout or "null")
 
+    def hey(self):
+        """New email, from HEY's bar plugin (HEY Plus, or the official one)."""
+        # Not with -q: that also hides the answer.
+        for plugin in ("io.github.sinusas.hey-plus", "37signals.hey"):
+            out = subprocess.run(["omarchy-shell", plugin, "unread"], capture_output=True, text=True,
+                                 timeout=5, stdin=subprocess.DEVNULL).stdout.strip()
+            if out.isdigit():
+                return int(out)
+        return 0
+
     def github(self):
-        return int(self.run_json(["gh", "api", "notifications", "--jq", "length"]))
+        out = subprocess.run(["gh", "api", "--paginate", "notifications?per_page=100", "--jq", "length"],
+                             capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        if out.returncode != 0:
+            raise ValueError(out.stderr[:200])
+        return sum(int(n) for n in out.stdout.split())  # one number a page
 
     def fizzy(self):
         data = self.run_json(["fizzy", "notification", "list", "--json", "--quiet"])
@@ -806,49 +895,57 @@ def main():
     except ValueError:
         config = {}
     folder = os.path.expanduser(str(config.get("jobs") or JOBS_DIR))
-    downloads, busy, claude = Downloads(), Busy(), Claude()
-    counts = Counts(config.get("counts") or [], [c for c in config.get("custom") or [] if isinstance(c, dict)])
-    counts.start()
-    while True:
-        streams, launcher = Streams(), Launcher()
-        try:
-            next_poll, last_snap = 0.0, 0.0
-            while True:
-                wait = max(0.0, next_poll - time.monotonic())
-                ready, _, _ = select.select([streams, launcher, sys.stdin], [], [], wait)
-                if sys.stdin in ready and not sys.stdin.buffer.read1(4096):
-                    return  # the bar went away
-                if streams in ready:
-                    if not streams.feed():
-                        break  # pw-dump ended: start everything again
-                    time.sleep(0.1)  # let a burst of updates land
-                    streams.feed()
-                if launcher in ready and not launcher.feed():
-                    break
-                now = time.monotonic()
-                if now - last_snap < 0.5:
-                    next_poll = last_snap + 0.5  # events in a burst: one snapshot for them
-                    continue
-                last_snap, next_poll = now, now + POLL
-                table = proc_table()
-                live = streams.captures()
+    apps = bool(config.get("apps", True))
+    downloads, claude = Downloads(), Claude()
+    busy = Busy() if config.get("busy", True) else None
+    if apps:
+        counts = Counts(config.get("counts") or [], [c for c in config.get("custom") or [] if isinstance(c, dict)])
+        counts.start()
+    streams, launcher = Kept(Streams), Kept(Launcher)
+    kept = [streams, launcher] if apps else []
+    next_poll, last_snap = 0.0, 0.0
+    # Stopped by the bar: through the finally below, so that nothing started here stays behind.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        while True:
+            for k in kept:
+                k.start()
+            running = [k for k in kept if k.source]
+            ready, _, _ = select.select([*running, sys.stdin], [], [], max(0.0, next_poll - time.monotonic()))
+            if sys.stdin in ready and not sys.stdin.buffer.read1(4096):
+                return  # the bar went away
+            if streams in ready:
+                streams.feed()
+                time.sleep(0.1)  # let a burst of updates land
+                streams.feed()
+            if launcher in ready:
+                launcher.feed()
+            now = time.monotonic()
+            if now - last_snap < 0.5:
+                next_poll = last_snap + 0.5  # events in a burst: one snapshot for them
+                continue
+            last_snap, next_poll = now, now + POLL
+            table = proc_table()
+            out = {"ok": True, "agents": claude.agents(table) if config.get("claude", True) else []}
+            if apps:
+                live = streams.source.captures() if streams.source else {}
                 for pid in camera_pids(table):
                     live.setdefault(pid, set()).add("camera")
-                jobs = read_jobs(time.time(), folder) + downloads.jobs(table) + launcher.jobs() + busy.jobs(table)
-                last = emit({
-                    "ok": True,
+                playback = streams.source.playback() if streams.source else []
+                jobs = read_jobs(time.time(), folder) + downloads.jobs(table)
+                jobs += launcher.source.jobs() if launcher.source else []
+                jobs += busy.jobs(table) if busy else []
+                out.update({
                     "live": [{"pids": chain(p, table), "what": sorted(live[p])} for p in sorted(live)],
-                    "sound": [chain(p, table) for p in sorted(streams.pids(PLAYBACK, audible_only=True))],
-                    "muted": [chain(p, table) for p in sorted(streams.muted())],
+                    "sound": [chain(p, table) for p in sorted({pid for _, pid, muted in playback if not muted})],
+                    "streams": [{"node": n, "pids": chain(p, table), "muted": m} for n, p, m in playback],
                     "jobs": [dict(j, pids=chain(j.pop("pid"), table)) for j in jobs],
-                    "agents": claude.agents(table) if config.get("claude", True) else [],
                     "counts": counts.current(),
-                }, last)
-        finally:
-            streams.close()
-            launcher.close()
-        last = emit({"ok": False}, last)
-        time.sleep(3)
+                })
+            last = emit(out, last)
+    finally:
+        for k in kept:
+            k.stop()
 
 
 if __name__ == "__main__":
