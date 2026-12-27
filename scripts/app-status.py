@@ -57,16 +57,18 @@ The settings come as one JSON argument: {"apps": bool, "claude": bool, "busy": b
 "counts": ["github"], "custom": [{"name", "command": [...], "minutes"}]}. Without "apps" only Claude Code
 is looked at. A source that fails (no PipeWire, no session bus) is tried again later; the others go on.
 
-Exits when the bar closes its stdin.
+The first line on its stdin is its settings, as JSON (see Service.qml). Exits when the bar closes it.
 """
 
 import glob
 import json
+import math
 import os
 import re
 import select
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -177,7 +179,30 @@ def climb(pid, table):
 
 
 def alive(pid):
-    return pid > 1 and os.path.exists(f"/proc/{pid}")
+    return 1 < pid < 2 ** 31 and os.path.exists(f"/proc/{pid}")
+
+
+def number(value, otherwise):
+    """A file can say anything: 1e400, or a number of a thousand digits."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return otherwise
+    return value if math.isfinite(value) else otherwise
+
+
+def read_file(path):
+    """(what is in a job file, its stat). The folder can be anyone's: a pipe or a device in it must
+    not hold us up, and links are left alone."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("not a file")
+        text = f.read(MAX_JOB_FILE + 1)
+    if len(text) > MAX_JOB_FILE:
+        raise ValueError("too large")
+    return json.loads(text), st
 
 
 def read_jobs(now, folder=JOBS_DIR):
@@ -191,36 +216,24 @@ def read_jobs(now, folder=JOBS_DIR):
             continue
         path = os.path.join(folder, name)
         try:
-            with open(path) as f:
-                st = os.fstat(f.fileno())
-                if st.st_size > MAX_JOB_FILE:
-                    continue
-                data = json.load(f)
-            age = now - st.st_mtime
-        except (OSError, ValueError):
+            data, st = read_file(path)
+        except (OSError, ValueError, RecursionError):
             continue
         if not isinstance(data, dict):
             continue
-        try:
-            pid = int(data.get("pid") or 0)
-        except (TypeError, ValueError):
-            pid = 0
+        age = now - st.st_mtime
+        pid = int(number(data.get("pid"), 0))
         state = data.get("state") if data.get("state") in ("done", "failed", "idle") else "running"
-        try:
-            expires = float(data.get("expires") or 0)
-        except (TypeError, ValueError):
-            expires = 0
+        expires = number(data.get("expires"), 0)
         if state in ("done", "failed"):
             valid = age <= DONE_KEEP and (pid > 0 or expires > now)
         else:
             valid = alive(pid) if pid else expires > now
         if not valid:
             continue
-        fraction = data.get("fraction")
-        try:
-            fraction = None if fraction is None else round(max(0.0, min(1.0, float(fraction))), 3)
-        except (TypeError, ValueError):
-            fraction = None
+        fraction = number(data.get("fraction"), None)
+        if fraction is not None:
+            fraction = round(max(0.0, min(1.0, fraction)), 3)
         label = str(data.get("label") or "")[:80]
         entry = {"id": name[:-len(".json")][:100], "pid": pid, "kind": "progress", "fraction": fraction, "state": state,
                  "label": label, "doneLabel": str(data.get("doneLabel") or label)[:80],
@@ -704,9 +717,11 @@ class Busy:
                 self.calm.pop(win, None)
                 if now - self.since[win] >= BUSY_AFTER:
                     self.busy.add(win)
-            elif cores <= BUSY_OFF:
+            else:
                 self.since.pop(win, None)
-                if win in self.busy and now - self.calm.setdefault(win, now) >= BUSY_CLEAR:
+                if cores > BUSY_OFF:
+                    self.calm.pop(win, None)
+                elif win in self.busy and now - self.calm.setdefault(win, now) >= BUSY_CLEAR:
                     self.busy.discard(win)
                     self.calm.pop(win, None)
             if win in self.busy:
@@ -933,7 +948,7 @@ class Counts(threading.Thread):
         return sum(int(n) for n in out.split())  # one number a page
 
     def fizzy(self):
-        data = self.run_json(["fizzy", "notification", "list", "--json", "--quiet"])
+        data = self.run_json(["fizzy", "notification", "list", "--all", "--quiet"])
         if isinstance(data, dict):
             data = data.get("data") or data.get("notifications") or []
         return sum(1 for n in data if isinstance(n, dict) and not n.get("read") and not n.get("read_at"))
@@ -962,8 +977,11 @@ def emit(obj, last):
 
 def main():
     last = None
+    line = sys.stdin.buffer.readline()
+    if not line:
+        return  # the bar went away
     try:
-        config = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
+        config = json.loads(line)
     except ValueError:
         config = {}
     folder = os.path.expanduser(str(config.get("jobs") or JOBS_DIR))

@@ -35,7 +35,11 @@ Item {
   readonly property var noApps: ({ ok: false, live: [], sound: [], streams: [], jobs: [], agents: [], counts: {}, notifications: null })
   property var apps: root.noApps
   readonly property bool appsWanted: !!root.options && (root.options.apps === true || root.options.claude === true)
-  readonly property string appsConfig: root.options ? JSON.stringify(Object.assign({}, root.options, { herdr: undefined })) : ""
+  readonly property string appsConfig: {
+    if (!root.options) return ""
+    var on = Object.assign({}, root.options, { herdr: undefined })
+    return JSON.stringify(on.apps === true ? on : Object.assign(on, { counts: undefined, custom: undefined }))
+  }
   // Held: kept off for a moment before it starts again. Nothing else may set `running`, which
   // would undo the binding and with it the settings' switches.
   property bool appsHeld: false
@@ -53,9 +57,11 @@ Item {
 
   Process {
     id: appsProc
-    command: ["/usr/bin/python3", "-I", root.script("app-status.py"), root.appsConfig]
+    command: ["/usr/bin/python3", "-I", root.script("app-status.py")]
     running: root.appsWanted && !root.appsHeld
     stdinEnabled: true
+    // Not as an argument, which every program can read: a custom count can hold something private.
+    onStarted: write(root.appsConfig + "\n")
     stdout: SplitParser {
       onRead: function(line) {
         var data = root.parsed(line)

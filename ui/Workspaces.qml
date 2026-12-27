@@ -71,8 +71,13 @@ BarWidget {
   // A window whose processes keep most of a core busy for 10 s gets the working arc, except
   // these classes (browsers, terminals and games are often busy for no job of yours).
   readonly property bool busyStatus: root.setting("busyStatus", true)
-  readonly property string busyIgnore: root.setting("busyIgnore",
-    root.browserClasses + "|" + root.terminalClasses + "|^(org\\.omarchy\\..*|steam|steam_app_.*|gamescope)$")
+  readonly property var busyIgnored: {
+    var standard = root.browserClasses + "|" + root.terminalClasses + "|^(org\\.omarchy\\..*|steam|steam_app_.*|gamescope)$"
+    try { return new RegExp(root.setting("busyIgnore", standard)) } catch (e) {
+      console.warn("Spacepips: busyIgnore", e)
+      return new RegExp(standard)
+    }
+  }
   readonly property string browserClasses: "^(firefox.*|org\\.mozilla\\.firefox|librewolf|floorp|waterfox.*|zen|zen-.*|app\\.zen_browser\\.zen"
     + "|chromium.*|org\\.chromium\\.Chromium|google-chrome.*|com\\.google\\.Chrome|brave-browser.*|com\\.brave\\.Browser"
     + "|microsoft-edge.*|com\\.microsoft\\.Edge|vivaldi.*|com\\.vivaldi\\.Vivaldi|opera.*|com\\.opera\\.Opera|helium.*|thorium.*"
@@ -772,7 +777,7 @@ BarWidget {
       root.bar.shell.updateEntryInline(root.moduleName, entry)
   }
   function editSettingsFile() {
-    root.bar.run("omarchy-launch-editor \"${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.json\"")
+    root.bar.run("omarchy-launch-editor \"$HOME/.config/omarchy/shell.json\"")
   }
   function openIconsFolder() {
     var folder = Util.shellQuote(root.configFolder + "/icons")
@@ -1144,10 +1149,11 @@ BarWidget {
           return root.addressKey(clients[i].address)
       return ""
     }
+    // A web app names its site, and is often one process with the browser: so the site first.
+    var found = source ? match(function(c, cls) { return c.pid === pid && root.webApp(cls) === source })
+      || match(function(c, cls) { return root.webApp(cls) === source }) : ""
     // A terminal relaying a notification names its own pid.
-    var found = pid > 0 ? match(function(c) { return c.pid === pid }) : ""
-    // A web app names its site; so does a page in an ordinary window, which only says which browser.
-    if (!found && source) found = match(function(c, cls) { return root.webApp(cls) === source })
+    if (!found && pid > 0) found = match(function(c) { return c.pid === pid })
     if (!found && icon) found = match(function(c, cls) { return cls === icon || cls.slice(-(icon.length + 1)) === "." + icon })
     // Omarchy names the app itself as the source when there is no site.
     if (!found && app.length >= 3 && (!source || source === app))
@@ -1281,7 +1287,7 @@ BarWidget {
     var cls = String(client.class || "").toLowerCase()
     for (var i = 0; i < jobs.length; i++) {
       var j = jobs[i]
-      if (j.kind === "busy" && (!root.busyStatus || new RegExp(root.busyIgnore).test(String(client.class || "")))) continue
+      if (j.kind === "busy" && (!root.busyStatus || root.busyIgnored.test(String(client.class || "")))) continue
       // A file can name its window by class and title (a writer with no window of its own).
       if (j.windowClass || j.windowTitle) {
         if (root.windowMatches(j, client)) out.push(j)
@@ -1289,10 +1295,20 @@ BarWidget {
       }
       var target = root.chainTarget(j.pids)
       var desk = String(j.desktop || "").toLowerCase()
+      if (target === client.pid && j.kind === "download" && root.downloadWindow(client.pid) !== client) continue
       if (target === client.pid || (!target && desk && (cls === desk || cls.slice(-(desk.length + 1)) === "." + desk)))
         out.push(j)
     }
     return out
+  }
+
+  // A browser and its web apps can be one process, which does not say whose a download is. One of
+  // its windows gets it: the browser window you are in, else the first that is no web app.
+  function downloadWindow(pid) {
+    var own = root.liveClients.filter(function(c) { return c && c.pid === pid })
+    var plain = own.filter(function(c) { return root.webApp(c.class) === "" })
+    if (plain.length === 0) plain = own
+    return plain.filter(function(c) { return root.addressKey(c.address) === root.focusedAddress })[0] || plain[0]
   }
 
   function windowMatches(job, client) {
@@ -1374,7 +1390,7 @@ BarWidget {
   readonly property var unsavedPattern: /^\*|\*$|\*\s+[-–—|:]|\s[-–—]\s.*\*\s|●|\(\*\)|\[modified\]|\(modified\)/i
   function unsaved(client) {
     if (!root.unsavedStatus || !client) return false
-    if (new RegExp(root.busyIgnore).test(String(client.class || ""))) return false  // browsers, terminals
+    if (root.busyIgnored.test(String(client.class || ""))) return false  // browsers, terminals
     return root.unsavedPattern.test(String(client.title || ""))
   }
 
@@ -1530,7 +1546,7 @@ BarWidget {
     var doing = null, wants = null
     var lines = []
     var progress = -1
-    var target = null   // {kind: "agent", pane} or {kind: "window", address}
+    var target = null   // {kind: "agent", pane, address} or {kind: "window", address}
     var targetRank = 99
     var take = function(kind, rank, t) { if (rank < targetRank) { targetRank = rank; target = t } }
     var setDoing = function(kind) { if (!doing || root.doingRank[kind] < root.doingRank[doing]) doing = kind }
@@ -1549,7 +1565,7 @@ BarWidget {
       for (var k = 0; k < agents.length; k++) {
         var st = root.agentState(agents[k])
         var who = (agents[k].agent || "agent") + (agents[k].title ? " · " + agents[k].title : "")
-        var at = agents[k].pids ? win : { kind: "agent", pane: agents[k].pane }
+        var at = agents[k].pids ? win : { kind: "agent", pane: agents[k].pane, address: c.address }
         if (st === "wait") { setWants("wait"); lines.push("Needs you · " + who); take("wait", 0, at) }
         else if (st === "work") { setDoing("work"); lines.push("Working · " + who); take("work", 4, at) }
         else if (st === "ready") { setWants("ready"); lines.push("Finished · " + who); take("ready", 1, at) }
@@ -1581,7 +1597,7 @@ BarWidget {
         if (job.fraction === null || job.fraction === undefined) {
           setDoing(job.kind === "busy" ? "busy" : "work")
           lines.push((job.label || "Working") + name)
-          take("work", job.kind === "busy" ? 6 : 4, win)
+          take("work", job.kind === "busy" ? 7 : 4, win)
         } else {
           setDoing("progress")
           progress = progress < 0 ? job.fraction : Math.min(progress, job.fraction)
@@ -1599,11 +1615,14 @@ BarWidget {
         lines.push(root.countLine(counted) + name)
       }
       var media = root.mediaWindows[key]
-      if (media === "playing" || (root.streamPids.sound[c.pid] && media !== "paused")) {
-        setDoing("sound"); lines.push("Playing sound" + name)
+      // A player says "playing" when it is muted too.
+      var muted = root.streamsOf([c], true).length > 0
+      var silent = muted && root.streamsOf([c], false).length === 0
+      if (!silent && (media === "playing" || (root.streamPids.sound[c.pid] && media !== "paused"))) {
+        setDoing("sound"); lines.push("Playing sound" + name); take("sound", 5, win)
       }
-      if (root.streamsOf([c], true).length > 0 && lines.indexOf("Muted") === -1) lines.push("Muted")
-      if (root.unsaved(c)) { setWants("unsaved"); lines.push("Unsaved changes" + name); take("unsaved", 5, win) }
+      if (muted && lines.indexOf("Muted") === -1) lines.push("Muted")
+      if (root.unsaved(c)) { setWants("unsaved"); lines.push("Unsaved changes" + name); take("unsaved", 6, win) }
     }
     return { doing: doing || "", wants: wants || "", progress: progress, lines: lines, target: target }
   }
@@ -1676,19 +1695,35 @@ BarWidget {
     windowMenu.open = false
     var t = marks ? marks.target : null
     if (!t) { root.focusWorkspace(workspaceId); return }
-    if (t.kind === "agent") {
-      root.focusWorkspace(workspaceId)
-      if (/^[A-Za-z0-9:_-]{1,64}$/.test(String(t.pane)))
-        Quickshell.execDetached({ command: ["herdr", "agent", "focus", String(t.pane)] })
-    } else if (/^0x[0-9a-fA-F]+$/.test(String(t.address))) {
+    if (/^0x[0-9a-fA-F]+$/.test(String(t.address)))
       root.bar.run("hyprctl dispatch " + Util.shellQuote('hl.dsp.focus({ window = "address:' + t.address + '" })'))
-    } else {
-      root.focusWorkspace(workspaceId)
-    }
+    else root.focusWorkspace(workspaceId)
+    if (t.kind === "agent" && /^[A-Za-z0-9:_-]{1,64}$/.test(String(t.pane)))
+      Quickshell.execDetached({ command: ["herdr", "agent", "focus", String(t.pane)] })
   }
 
   // One mark: wait (amber, pulsing), ready (green), work (blue turning arc),
   // live (red), progress (blue pie filling to `fraction`), sound (three level bars).
+  // With app icons off, a workspace's number (and the scratchpad's label) carries the pips.
+  component PipsWithoutIcons: Item {
+    id: pair
+    property var clients: []
+    readonly property var marks: root.marksFor(pair.clients)
+    visible: pair.marks.doing !== "" || pair.marks.wants !== ""
+    implicitWidth: root.dotSize
+    implicitHeight: 2 * root.dotSize + 1
+    StatusDot {
+      visible: status !== ""
+      status: pair.marks.doing
+      fraction: pair.marks.progress
+    }
+    StatusDot {
+      y: root.dotSize + 1
+      visible: status !== ""
+      status: pair.marks.wants
+    }
+  }
+
   component StatusDot: Item {
     id: dot
     property string status: ""
@@ -2221,23 +2256,7 @@ BarWidget {
               font.pixelSize: root.vertical ? Style.font.icon : Style.font.body
             }
 
-            // Without icons the number carries the pips.
-            Item {
-              readonly property var marks: root.showIcons ? null : root.marksFor(root.clientsFor(pill.workspace))
-              visible: marks !== null && (marks.doing !== "" || marks.wants !== "")
-              implicitWidth: root.dotSize
-              implicitHeight: 2 * root.dotSize + 1
-              StatusDot {
-                visible: parent.marks !== null && parent.marks.doing !== ""
-                status: parent.marks ? parent.marks.doing : ""
-                fraction: parent.marks ? parent.marks.progress : 0
-              }
-              StatusDot {
-                y: root.dotSize + 1
-                visible: parent.marks !== null && parent.marks.wants !== ""
-                status: parent.marks ? parent.marks.wants : ""
-              }
-            }
+            PipsWithoutIcons { clients: root.showIcons ? [] : root.clientsFor(pill.workspace) }
 
             // One cell per icon, so each can carry its own dots (see "app status corners").
             // Hovering an icon with dots lists everything; a click goes to the most important.
@@ -2324,6 +2343,8 @@ BarWidget {
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
             font.pixelSize: root.vertical ? Style.font.icon : Style.font.body
           }
+
+          PipsWithoutIcons { clients: root.showIcons ? [] : root.scratchpadClients }
 
           Repeater {
             model: root.scratchpadParts

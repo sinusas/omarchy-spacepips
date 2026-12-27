@@ -20,6 +20,7 @@ import fcntl
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -50,11 +51,15 @@ def locked():
 def read(file):
     """(the job in a file of ours, its age), or None for anything else."""
     try:
-        if os.path.getsize(file) > 65536:
+        # A link, a pipe or a device in the folder is somebody else's, and must not hold us up.
+        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(fd)
+            text = f.read(65537) if stat.S_ISREG(st.st_mode) else b""
+        if len(text) > 65536:
             return None
-        with open(file) as f:
-            data, age = json.load(f), time.time() - os.fstat(f.fileno()).st_mtime
-    except (OSError, ValueError):
+        data, age = json.loads(text), time.time() - st.st_mtime
+    except (OSError, ValueError, RecursionError):
         return None
     return (data, age) if isinstance(data, dict) and data.get("by") == "job.py" else None
 
@@ -103,19 +108,19 @@ def sweep():
         try:
             if age > KEEP if data.get("state") in ("done", "failed") else not os.path.exists("/proc/%d" % data["pid"]):
                 os.remove(file)
-        except (OSError, KeyError, TypeError):
+        except (OSError, KeyError, TypeError, ValueError, OverflowError):
             continue
 
 
 def main(argv):
-    pid = os.getppid()
+    pid, given = os.getppid(), False
     # What comes after "--" is the command's own, --pid included.
     ours = argv[:argv.index("--")] if "--" in argv else argv
     if "--pid" in ours:
         i = ours.index("--pid")
         if not (len(ours) > i + 1 and ours[i + 1].isdigit()):
             sys.exit("job.py: --pid needs a process number")
-        pid = int(ours[i + 1])
+        pid, given = int(ours[i + 1]), True
         argv = argv[:i] + argv[i + 2:]
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -134,7 +139,7 @@ def main(argv):
         cut = rest.index("--")
         label, command = " ".join(rest[:cut]), rest[cut + 1:]
         job = "run-%d" % os.getpid()
-        write(job, os.getpid(), None, label, "running")
+        write(job, pid if given else os.getpid(), None, label, "running")
         try:
             code = subprocess.call(command)
         except OSError as e:

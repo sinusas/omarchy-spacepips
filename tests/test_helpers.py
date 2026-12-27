@@ -189,6 +189,62 @@ class JobCommand(Folder):
         self.assertEqual(os.listdir(self.dir), ["x.json"])
 
 
+    def test_links_and_pipes_are_left_alone(self):
+        old = self.dir + "/elsewhere"
+        with open(old, "w") as f:
+            json.dump({"by": "job.py", "pid": 2 ** 22 + 1, "state": "running"}, f)
+        os.symlink(old, self.dir + "/link.json")
+        os.symlink("/dev/zero", self.dir + "/zero.json")
+        os.mkfifo(self.dir + "/pipe.json")
+        self.assertEqual(self.run_job("set", "new", "0.5", "--pid", str(os.getpid())), (0, ["running"]))
+        for name in ("link", "pipe"):
+            self.assertNotEqual(self.run_job("clear", name)[0], 0)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["elsewhere", "link.json", "new.json", "pipe.json", "zero.json"])
+
+    def test_a_given_pid_counts_while_it_runs_too(self):
+        show = f"import json,glob; print(json.load(open(glob.glob('{self.dir}/run-*.json')[0]))['pid'])"
+        for given in ([], ["--pid", str(os.getpid())]):
+            out = subprocess.run([sys.executable, os.path.join(HERE, "..", "scripts", "job.py"), "run", "Show", *given, "--", sys.executable, "-c", show],
+                                 env={**os.environ, "SPACEPIPS_JOBS": self.dir}, capture_output=True, text=True).stdout
+            self.assertEqual(int(out) == os.getpid(), bool(given))
+            for name in os.listdir(self.dir):
+                os.remove(f"{self.dir}/{name}")
+
+
+class OddJobFiles(Folder):
+    def test_one_bad_file_does_not_cost_the_others(self):
+        live = {"pid": os.getpid(), "label": "ok"}
+        files = {"good": json.dumps({**live, "fraction": 0.5}), "pid": '{"pid": 1e400}', "digits": '{"pid": 1, "expires": 1%s}' % ("0" * 400),
+                 "deep": "[" * 60000, "text": "{", "binary": "\udcff", "list": "[1]"}
+        files["fraction"] = '{"pid": %d, "fraction": 1%s}' % (os.getpid(), "0" * 400)
+        for name, text in files.items():
+            with open(f"{self.dir}/{name}.json", "w", errors="surrogateescape") as f:
+                f.write(text)
+        jobs = {j["id"]: j["fraction"] for j in status.read_jobs(time.time(), self.dir)}
+        self.assertEqual(jobs, {"good": 0.5, "fraction": None})
+
+
+class BusyArc(unittest.TestCase):
+    def test_only_when_it_lasts(self):
+        busy, clock = status.Busy(), [0.0]
+        busy.windows = lambda: {50}
+        ticks = 0
+        def run(*cores):
+            nonlocal ticks
+            shown = []
+            for c in cores:
+                clock[0] += 2.0
+                ticks += c * 2.0 * status.TICK
+                shown.append(bool(busy.jobs({50: (1, ticks)})))
+            return shown
+        self.addCleanup(setattr, status.time, "monotonic", time.monotonic)
+        status.time.monotonic = lambda: clock[0]
+        self.assertFalse(any(run(0, 0.9, 0.4, 0.4, 0.4, 0.4, 0.9)))
+        self.assertTrue(run(*[0.9] * 6)[-1])
+        self.assertTrue(all(run(0.5, 0.5, 0.5)))
+        self.assertFalse(run(*[0.1] * 5)[-1])
+
+
 class Notifications(Folder):
     def write(self, name, rows):
         with open(f"{self.dir}/{name}.json", "w") as f:
@@ -239,6 +295,9 @@ class Commands(Folder):
         self.assertEqual([read() for _, _, read in counts.sources], [4, 207])
         self.program("gh", "exit 1")
         self.assertRaises(ValueError, counts.github)
+        # As the real one: several output formats are refused, and without --all it is one page.
+        self.program("fizzy", '[ "$*" = "notification list --all --quiet" ] || exit 1; echo \'[{"read": false}, {"read": true}, {"read": false}]\'')
+        self.assertEqual(counts.fizzy(), 2)
 
     def test_a_source_that_fails_leaves_the_other(self):
         def missing():
@@ -267,8 +326,10 @@ class Commands(Folder):
         for stop in ("terminate", "kill", "stdin"):
             if stop == "kill" and not shutil.which("setpriv"):
                 continue
-            bar = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "..", "scripts", "app-status.py"), config],
+            bar = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "..", "scripts", "app-status.py")],
                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+            bar.stdin.write(config.encode() + b"\n")
+            bar.stdin.flush()
             pids = []
             deadline = time.monotonic() + 8
             while len(pids) < 3 and time.monotonic() < deadline:

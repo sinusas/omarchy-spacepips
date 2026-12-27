@@ -150,14 +150,14 @@ function marksModel(extra = {}) {
     apps: { live: [], sound: [], jobs: [], counts: {} }, urgentWindows: {}, unread: {}, doneUnseen: {}, failedUnseen: {}, jobsRunning: {},
     doingRank: { live: 0, progress: 1, work: 2, sound: 3, busy: 4 }, wantsRank: { wait: 0, ready: 1, unsaved: 2 },
     busyStatus: true, unsavedStatus: true, mediaWindows: {}, countsSeen: {}, currentCounts: {},
-    busyIgnore: '^(zen|chrome-.*|com\\.mitchellh\\.ghostty|org\\.omarchy\\..*)$',
+    busyIgnored: /^(zen|chrome-.*|com\.mitchellh\.ghostty|org\.omarchy\..*)$/,
     countSources: { github: site('github.com'), classwork: site('classroom.google.com') }, iconFor: c => c.class,
     customCounts: [{ name: 'classwork', launch: 'Classwork', launchClass: 'chrome-classroom.google.com__h-Default', text: 'turned in' }],
     browsers: property('browsers'),
   }, extra);
   const context = vm.createContext({ root });
   root.agentsWereSeen = next => { root.agentsSeen = next; };
-  for (const name of ['addressKey', 'workspaceKey', 'chainTarget', 'windowMatches', 'jobsFor', 'herdrWorkspaceOf', 'webApp', 'isBrowser', 'agentsIn', 'herdrAgentsIn', 'claudeIn', 'agentState', 'customCount', 'marksFor', 'notificationWindow', 'countFor', 'countLine', 'closedApps', 'streamsOf', 'unsaved', 'noticeJobs']) {
+  for (const name of ['addressKey', 'workspaceKey', 'chainTarget', 'windowMatches', 'downloadWindow', 'jobsFor', 'herdrWorkspaceOf', 'webApp', 'isBrowser', 'agentsIn', 'herdrAgentsIn', 'claudeIn', 'agentState', 'customCount', 'marksFor', 'notificationWindow', 'countFor', 'countLine', 'closedApps', 'streamsOf', 'unsaved', 'noticeJobs']) {
     vm.runInContext(helper(name), context);
     root[name] = context[name];
   }
@@ -594,4 +594,62 @@ test('the service: what is switched off is gone at once, and it stops after its 
   assert.deepEqual(calls, ['stop', 'stop']);
   context.detach('w2');
   assert.equal(calls.pop(), 'restart');
+});
+
+test('a download marks one window of a browser and its web apps, not all', () => {
+  const chrome = client('0xb', 1, 'google-chrome', { pid: 10 }), second = client('0xc', 2, 'google-chrome', { pid: 10 });
+  const hey = client('0xa', 1, 'chrome-app.hey.com__-Default', { pid: 10 }), notes = client('0xd', 3, 'kitty', { pid: 30 });
+  const job = state => ({ ok: true, live: [], sound: [], jobs: [{ id: 'd', pids: [10], kind: 'download', fraction: null, state, label: 'a.zip', doneLabel: 'a.zip' }] });
+  const finish = focused => {
+    const root = marksModel({ liveClients: [hey, chrome, second, notes], focusedAddress: focused, apps: job('running') });
+    root.noticeJobs(); root.apps = job('done'); root.noticeJobs();
+    return Object.keys(root.doneUnseen);
+  };
+  assert.deepEqual(finish('d'), ['b']);     // in another app
+  assert.deepEqual(finish('a'), ['b']);     // in the web app: it is not the web app's
+  assert.deepEqual(finish('b'), []);        // in front of you
+  assert.deepEqual(finish('c'), []);
+  const only = marksModel({ liveClients: [hey], focusedAddress: '', apps: job('running') });
+  assert.equal(only.jobsFor(hey).length, 1);
+});
+
+test('a notification goes to the web app it names, before the browser that shares its process', () => {
+  const chrome = client('0xb', 1, 'google-chrome', { pid: 10 }), hey = client('0xa', 1, 'chrome-app.hey.com__-Default', { pid: 10 });
+  const root = marksModel({ liveClients: [chrome, hey] });
+  assert.equal(root.notificationWindow({ app: 'Google Chrome', source: 'app.hey.com', senderPid: 10 }), 'a');
+  assert.equal(root.notificationWindow({ app: 'Google Chrome', source: 'example.com', senderPid: 10 }), 'b');
+});
+
+test('sound: a muted player is silent, and a click goes to the window that plays', () => {
+  const a = client('0xa', 1, 'mpv', { pid: 10 }), b = client('0xb', 1, 'mpv', { pid: 11 });
+  const stream = muted => ({ live: [], sound: [], jobs: [], streams: [{ node: 5, pids: [11], muted }] });
+  const loud = marksModel({ liveClients: [a, b], mediaWindows: { b: 'playing' }, apps: stream(false) }).marksFor([a, b]);
+  assert.equal(loud.doing, 'sound');
+  assert.equal(loud.target.address, '0xb');
+  const quiet = marksModel({ liveClients: [a, b], mediaWindows: { b: 'playing' }, apps: stream(true) }).marksFor([a, b]);
+  assert.equal(quiet.doing, '');
+  assert.deepEqual([...quiet.lines], ['Muted']);
+});
+
+test('a herdr agent: its window comes to the front too', () => {
+  const ran = [], started = [];
+  const root = { focusWorkspace: id => ran.push('workspace ' + id), bar: { run: line => ran.push(line) } };
+  const context = vm.createContext({ root, windowMenu: {}, Util: { shellQuote: t => t }, Quickshell: { execDetached: o => started.push([...o.command].join(' ')) } });
+  vm.runInContext(helper('activateMarks'), context);
+  context.activateMarks(2, { target: { kind: 'agent', pane: 'w1:p2', address: '0xab' } });
+  assert.match(ran.join(), /address:0xab/);
+  assert.deepEqual(started, ['herdr agent focus w1:p2']);
+  ran.length = 0;
+  context.activateMarks(2, { target: null });
+  assert.deepEqual(ran, ['workspace 2']);
+});
+
+test('a busyIgnore that is no regular expression falls back to the standard one', () => {
+  const at = source.indexOf('readonly property var busyIgnored: ') + 'readonly property var busyIgnored: '.length;
+  const body = source.slice(at, source.indexOf('\n  }\n', at) + 4);
+  const value = given => vm.runInNewContext('(() => ' + body + ')()', { console: { warn() {} },
+    root: { browserClasses: '^zen$', terminalClasses: '^foot$', setting: (_, standard) => given || standard } });
+  assert.ok(value('').test('zen'));
+  assert.ok(value('(').test('foot'));
+  assert.ok(value('^mine$').test('mine') && !value('^mine$').test('zen'));
 });
