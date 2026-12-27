@@ -99,7 +99,7 @@ App names and logos belong to their owners. Spacepips itself only uses the icons
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/sinusas/spacepips.git --enable
+omarchy plugin add https://github.com/sinusas/omarchy-spacepips.git --enable
 omarchy bar put io.github.sinusas.spacepips --section left --index 1
 omarchy plugin disable omarchy.workspaces
 ```
