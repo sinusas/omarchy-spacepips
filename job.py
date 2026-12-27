@@ -15,6 +15,8 @@ Writes ID.json to ~/.cache/spacepips/jobs, or the folder in SPACEPIPS_JOBS (set 
 the jobsFolder setting). A running pip goes away by itself when that process ends.
 """
 
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -33,32 +35,75 @@ def path(job):
     return os.path.join(DIR, job + ".json")
 
 
-def write(job, pid, fraction, label, state):
+@contextlib.contextmanager
+def locked():
+    """One of us at a time in the folder, so that a sweep cannot take a file that was just replaced."""
     os.makedirs(DIR, exist_ok=True)
-    sweep()
-    # A name of its own for the unfinished file: two writers of one job must not mix.
-    fd, tmp = tempfile.mkstemp(dir=DIR, prefix="." + job + "-", suffix=".tmp")
-    with os.fdopen(fd, "w") as f:
-        json.dump({"by": "job.py", "pid": pid, "fraction": fraction, "label": label[:80],
-                   "doneLabel": label[:80], "state": state}, f)
-    os.replace(tmp, path(job))
+    fd = os.open(DIR, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def read(file):
+    """(the job in a file of ours, its age), or None for anything else."""
+    try:
+        if os.path.getsize(file) > 65536:
+            return None
+        with open(file) as f:
+            data, age = json.load(f), time.time() - os.fstat(f.fileno()).st_mtime
+    except (OSError, ValueError):
+        return None
+    return (data, age) if isinstance(data, dict) and data.get("by") == "job.py" else None
+
+
+def ours(job):
+    file = path(job)
+    if os.path.lexists(file) and not read(file):
+        sys.exit("job.py: %s was not made by job.py, so it stays as it is; use another ID" % file)
+    return file
+
+
+def write(job, pid, fraction, label, state):
+    path(job)  # a bad ID ends here, before anything is written
+    with locked():
+        file = ours(job)
+        sweep()
+        # Under another name until it is complete: the bar may be reading.
+        fd, tmp = tempfile.mkstemp(dir=DIR, prefix=".job-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump({"by": "job.py", "pid": pid, "fraction": fraction, "label": label[:80],
+                           "doneLabel": label[:80], "state": state}, f)
+            os.replace(tmp, file)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+
+
+def clear(job):
+    path(job)
+    with locked():
+        try:
+            os.remove(ours(job))
+        except FileNotFoundError:
+            pass
 
 
 def sweep():
     """Remove our own files that no longer count. The bar never removes any."""
     for name in os.listdir(DIR):
         file = os.path.join(DIR, name)
+        job = read(file) if name.endswith(".json") else None
+        if not job:
+            continue
+        data, age = job
         try:
-            if not name.endswith(".json") or os.path.getsize(file) > 65536:
-                continue
-            with open(file) as f:
-                data = json.load(f)
-                age = time.time() - os.fstat(f.fileno()).st_mtime
-            if not isinstance(data, dict) or data.get("by") != "job.py":
-                continue
             if age > KEEP if data.get("state") in ("done", "failed") else not os.path.exists("/proc/%d" % data["pid"]):
                 os.remove(file)
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, KeyError, TypeError):
             continue
 
 
@@ -84,10 +129,7 @@ def main(argv):
     elif cmd == "fail" and rest:
         write(rest[0], pid, None, " ".join(rest[1:]) or "Job", "failed")
     elif cmd == "clear" and rest:
-        try:
-            os.remove(path(rest[0]))
-        except FileNotFoundError:
-            pass
+        clear(rest[0])
     elif cmd == "run" and "--" in rest and rest.index("--") >= 1:
         cut = rest.index("--")
         label, command = " ".join(rest[:cut]), rest[cut + 1:]
@@ -104,7 +146,7 @@ def main(argv):
             # Kept after this process ends by pointing it at the caller, which outlives us.
             write(job, pid, 1.0, label, "done")
         elif code in (130, 143, -1, -2, -15):   # Ctrl+C, terminated, terminal closed: cancelled
-            os.remove(path(job))
+            clear(job)
         else:
             write(job, pid, None, "%s (exit %d)" % (label, code), "failed")
         return code

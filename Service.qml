@@ -3,12 +3,28 @@ import Quickshell
 import Quickshell.Io
 
 // What the bars show, gathered once per shell: there is a widget on every monitor, and they all
-// read this. The shell gives settings to widgets only, so they pass them on (`config`).
+// read this. The shell gives settings to widgets only, so they pass them on (attach). A bar that
+// cannot reach a plugin's service gets one of these of its own (Workspaces.qml, ownFeed).
 Item {
   id: root
 
   property var shell: null
   property string config: ""
+
+  // The widgets there are. Without any there is nothing to gather for; but a bar takes its widgets
+  // down for a moment when its layout changes, so not at once.
+  property var widgets: ({})
+  function attach(key, config) {
+    root.widgets[key] = true
+    unused.stop()
+    root.config = config
+  }
+  function detach(key) {
+    delete root.widgets[key]
+    if (Object.keys(root.widgets).length === 0) unused.restart()
+  }
+  Timer { id: unused; interval: 3000; onTriggered: root.config = "" }
+
   readonly property var options: {
     try { return JSON.parse(root.config) } catch (e) { return null }
   }
@@ -16,14 +32,24 @@ Item {
   readonly property string iconFolder: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/spacepips/icons"
 
   // --- app-status.py: Claude Code, streams, jobs, downloads, counts ---
-  readonly property var noApps: ({ ok: false, live: [], sound: [], streams: [], jobs: [], agents: [], counts: {} })
+  readonly property var noApps: ({ ok: false, live: [], sound: [], streams: [], jobs: [], agents: [], counts: {}, notifications: null })
   property var apps: root.noApps
   readonly property bool appsWanted: !!root.options && (root.options.apps === true || root.options.claude === true)
   readonly property string appsConfig: root.options ? JSON.stringify(Object.assign({}, root.options, { herdr: undefined })) : ""
   // Held: kept off for a moment before it starts again. Nothing else may set `running`, which
   // would undo the binding and with it the settings' switches.
   property bool appsHeld: false
-  onAppsConfigChanged: if (appsProc.running) { appsRestart.interval = 100; root.appsHeld = true }
+  onAppsConfigChanged: {
+    root.apps = root.stillWanted(root.apps)
+    if (appsProc.running) { appsRestart.interval = 100; root.appsHeld = true }
+  }
+  // Without what was switched off, whether or not its helper has noticed yet.
+  function stillWanted(data) {
+    var on = root.options || {}
+    if (on.apps === true && on.claude === true) return data
+    if (on.apps === true) return Object.assign({}, data, { agents: [] })
+    return on.claude === true ? Object.assign({}, root.noApps, { ok: data.ok, agents: data.agents }) : root.noApps
+  }
 
   Process {
     id: appsProc
@@ -33,11 +59,11 @@ Item {
     stdout: SplitParser {
       onRead: function(line) {
         var data = root.parsed(line)
-        if (data) root.apps = Object.assign({}, root.noApps, data)
+        if (data) root.apps = root.stillWanted(Object.assign({}, root.noApps, data))
       }
     }
     onExited: {
-      if (!root.appsWanted) { root.apps = root.noApps; appsRestart.interval = 100 }
+      if (!root.appsWanted) appsRestart.interval = 100
       root.appsHeld = true
       appsRestart.restart()
     }
@@ -49,6 +75,7 @@ Item {
   property var herdr: root.noHerdr
   readonly property bool herdrWanted: !!root.options && root.options.herdr === true
   property bool herdrHeld: false
+  onHerdrWantedChanged: if (!root.herdrWanted) root.herdr = root.noHerdr
 
   Process {
     id: herdrProc
@@ -58,11 +85,11 @@ Item {
     stdout: SplitParser {
       onRead: function(line) {
         var data = root.parsed(line)
-        if (data) root.herdr = data.ok ? data : root.noHerdr
+        if (data) root.herdr = data.ok && root.herdrWanted ? data : root.noHerdr
       }
     }
     onExited: {
-      if (!root.herdrWanted) { root.herdr = root.noHerdr; herdrRestart.interval = 100 }
+      if (!root.herdrWanted) herdrRestart.interval = 100
       root.herdrHeld = true
       herdrRestart.restart()
     }
@@ -81,51 +108,16 @@ Item {
   // monitor counts on all of them.
   property var agentsSeen: ({})
 
-  // --- notifications ---
-  // Omarchy gives its notification service to whole bars only, not to widgets, but keeps what is on
-  // screen and what was in two files. Only who sent each one is kept here, never what it says.
-  property var liveRows: null
-  property var historyRows: null
-  readonly property bool notificationsReady: root.liveRows !== null && root.historyRows !== null
-  readonly property var notifications: root.notificationsReady ? root.liveRows.concat(root.historyRows) : []
-
-  function senders(text) {
-    var rows
-    try { rows = JSON.parse(text) } catch (e) { return null }
-    if (!Array.isArray(rows)) return null
-    return rows.slice(0, 40).filter(function(r) { return r && r.key }).map(function(r) {
-      return { key: String(r.key), app: String(r.app || ""), appIcon: String(r.appIcon || ""),
-               source: String(r.source || ""), senderPid: Number(r.senderPid || 0) }
-    })
-  }
-
-  FileView {
-    id: liveFile
-    path: root.stateHome + "/omarchy/notifications/live.json"
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: { var rows = root.senders(text()); if (rows) root.liveRows = rows }
-    onLoadFailed: { root.liveRows = []; missing.start() }
-  }
-  FileView {
-    id: historyFile
-    path: root.stateHome + "/omarchy/notifications/history.json"
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: { var rows = root.senders(text()); if (rows) root.historyRows = rows }
-    onLoadFailed: { root.historyRows = []; missing.start() }
-  }
-  // Before the first notification ever there are no files to watch.
-  Timer { id: missing; interval: 30000; onTriggered: { liveFile.reload(); historyFile.reload() } }
-
   // omarchy-shell spacepips settings. Here, because only one can answer to the name and a bar's
   // widgets come and go.
   signal settingsAsked()
   IpcHandler {
+    enabled: root.shell !== null  // not a widget's own (ownFeed)
     target: "spacepips"
-    function settings(): void { root.settingsAsked() }
+    function settings(): string {
+      root.settingsAsked()
+      return Object.keys(root.widgets).length > 0 ? "" : "No Spacepips that can be reached from here. Right-click a workspace number instead."
+    }
   }
 
   // --- small jobs ---

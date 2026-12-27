@@ -535,11 +535,11 @@ test('theme colors: any quotes, numbered names, comments', () => {
 test('notifications: old ones are not news, each counts once, also between the two files', () => {
   const kitty = client('0x1', 1, 'kitty', { pid: 10 });
   const root = marksModel({ liveClients: [kitty], notificationKeys: null, focusedAddress: '',
-    feed: { notificationsReady: false, notifications: [] } });
+    apps: { ok: true, live: [], sound: [], jobs: [], notifications: null } });
   const context = vm.createContext({ root });
   vm.runInContext(helper('countNotifications'), context);
   const note = key => ({ key, app: 'thing', appIcon: '', source: 'thing', senderPid: 10 });
-  const show = rows => { root.feed = { notificationsReady: true, notifications: rows }; context.countNotifications(); return root.unread['1'] || 0; };
+  const show = rows => { root.apps = { ok: true, live: [], sound: [], jobs: [], notifications: rows }; context.countNotifications(); return root.unread['1'] || 0; };
   context.countNotifications();
   assert.equal(root.notificationKeys, null);   // nothing read yet: no baseline
   assert.equal(show([note('old')]), 0);
@@ -562,12 +562,36 @@ test('a job too short to be seen running still leaves its pip, once', () => {
   assert.equal(look(job('quick', 3)), 'ready');        // the same job, run again
 });
 
-test('of a notification only its sender is kept', () => {
+test('jobs that ended in another folder are not news', () => {
+  const w = client('0xt', 1, 'com.mitchellh.ghostty', { pid: 20 });
+  const job = (id, at) => ({ id, at, pids: [20], kind: 'progress', fraction: 1, state: 'done', label: id, doneLabel: id });
+  const root = marksModel({ liveClients: [w], jobsEnded: null, apps: { ok: true, live: [], sound: [], jobs: [] } });
+  const look = (folder, ...jobs) => { root.apps = { ok: true, live: [], sound: [], folder, jobs }; root.noticeJobs(); return root.marksFor([w]).wants; };
+  look('/a');
+  assert.equal(look('/b', job('long ago', 1)), '');
+  assert.equal(look('/b', job('long ago', 1), job('now', 2)), 'ready');
+});
+
+test('the service: what is switched off is gone at once, and it stops after its last widget', () => {
   const service = readFileSync(join(__dirname, '..', 'Service.qml'), 'utf8');
-  const at = service.indexOf('function senders(');
-  const context = vm.createContext({});
-  vm.runInContext(service.slice(at, service.indexOf('\n  }\n', at) + 4), context);
-  const [row] = context.senders(JSON.stringify([{ key: 'k', app: 'a', summary: 'secret', body: 'secret', senderPid: 5 }]));
-  assert.deepEqual({ ...row }, { key: 'k', app: 'a', appIcon: '', source: '', senderPid: 5 });
-  assert.equal(context.senders('[{"key":'), null);     // caught while being written
+  const calls = [];
+  const root = { noApps: { ok: false, agents: [], jobs: [] }, options: null, widgets: {}, config: '' };
+  const context = vm.createContext({ root, unused: { stop: () => calls.push('stop'), restart: () => calls.push('restart') } });
+  for (const name of ['stillWanted', 'attach', 'detach']) {
+    const at = service.indexOf(`function ${name}(`);
+    vm.runInContext(service.slice(at, service.indexOf('\n  }\n', at) + 4), context);
+  }
+  const data = { ok: true, agents: ['a'], jobs: ['j'] };
+  const kept = options => { root.options = options; return JSON.parse(JSON.stringify(context.stillWanted(data))); };
+  assert.deepEqual(kept({ apps: true, claude: true }), data);
+  assert.deepEqual(kept({ apps: true }), { ok: true, agents: [], jobs: ['j'] });
+  assert.deepEqual(kept({ claude: true }), { ok: true, agents: ['a'], jobs: [] });
+  assert.deepEqual(kept({}), root.noApps);
+  assert.deepEqual(kept(null), root.noApps);
+  context.attach('w1', 'A'); context.attach('w2', 'B');
+  assert.equal(root.config, 'B');
+  context.detach('w1');
+  assert.deepEqual(calls, ['stop', 'stop']);
+  context.detach('w2');
+  assert.equal(calls.pop(), 'restart');
 });

@@ -15,7 +15,10 @@ Prints one JSON line whenever it changes:
               "desktop": "darktable", "count": 0, "urgent": false}],
    "agents": [{"pane": "claude:<session>", "pids": [pid, parent, ...], "agent": "claude",
                "status": "working" | "blocked" | "done" | "idle", "title": "...", "completion": 1798394400000}],  # when it last finished, 0 = not seen to
-   "counts": {"github": 2, "fizzy": 0}}
+   "counts": {"github": 2, "fizzy": 0},
+   "notifications": [{"key": "...", "app": "...", "appIcon": "...", "source": "...", "senderPid": 0}],
+                                         # who sent them, never what they say; null: not read yet
+   "folder": "~/..."}                    # the jobs folder these jobs are from
 
 Each chain starts at the process that opened the stream (wrote the progress file, holds the
 download, sent the launcher update) and climbs its ancestors; the bar gives the mark to the
@@ -782,11 +785,52 @@ class Claude:
         return sorted(out, key=lambda a: a["pane"])
 
 
+class Notifications:
+    """Who sent the notifications on screen and the latest of those that were (never what they say).
+
+    Omarchy hands its notification service to whole bars only, not to widgets, but keeps these files."""
+
+    def __init__(self, folder=None):
+        # Not XDG_STATE_HOME: Omarchy does not use it here either.
+        folder = folder or os.path.expanduser("~/.local/state/omarchy/notifications")
+        self.files = {os.path.join(folder, "live.json"): None, os.path.join(folder, "history.json"): None}
+        self.rows = {path: None for path in self.files}
+
+    def current(self):
+        """None until both files have been read (or are not there)."""
+        for path, known in self.files.items():
+            try:
+                st = os.stat(path)
+                what = (st.st_mtime_ns, st.st_size, st.st_ino)
+                if what == known:
+                    continue
+                with open(path) as f:
+                    rows = json.load(f)
+            except FileNotFoundError:
+                what, rows = None, []
+            except (OSError, ValueError):
+                continue  # being written: next time
+            rows = [r for r in rows or [] if isinstance(r, dict) and r.get("key")] if isinstance(rows, list) else []
+            # On screen: oldest first, 100 at most. History: newest first.
+            self.files[path] = what
+            self.rows[path] = [self.sender(r) for r in (rows if path.endswith("live.json") else rows[:40])]
+        if None in self.rows.values():
+            return None
+        return [r for rows in self.rows.values() for r in rows]
+
+    @staticmethod
+    def sender(row):
+        pid = row.get("senderPid")
+        return {"key": str(row["key"])[:200], "senderPid": pid if isinstance(pid, int) else 0,
+                **{k: str(row.get(k) or "")[:200] for k in ("app", "appIcon", "source")}}
+
+
 class Counts(threading.Thread):
     """Counts from command-line tools, every few minutes, off the main loop."""
 
     def __init__(self, names=(), custom=()):
         super().__init__(daemon=True)
+        self.lock, self.proc, self.stopping = threading.Lock(), None, False
         self.counts = {}
         self.since = {}  # custom count -> the "last looked at" time it was counted from
         self.sources = [(n, COUNTS_EVERY[n], getattr(self, n)) for n in names if n in COUNTS_EVERY]
@@ -836,29 +880,57 @@ class Counts(threading.Thread):
                 self.counts = dict(self.counts, **{name: 0})
         return self.counts
 
+    def output(self, argv, timeout, check=True):
+        """What a command prints. It ends with us: stop() reaches it, and all that it started."""
+        if shutil.which("setpriv"):
+            argv = ["setpriv", "--pdeathsig", "TERM", *argv]
+        with self.lock:
+            if self.stopping:
+                raise ValueError("stopping")
+            self.proc = proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.end(proc)
+            raise
+        finally:
+            with self.lock:
+                self.proc = None
+        if check and proc.returncode != 0:
+            raise ValueError(err[:200])
+        return out
+
     @staticmethod
-    def run_json(argv, timeout=30):
-        out = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
-        if out.returncode != 0:
-            raise ValueError(out.stderr[:200])
-        return json.loads(out.stdout or "null")
+    def end(proc):
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+                proc.wait(1)
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                continue
+
+    def stop(self):
+        with self.lock:
+            self.stopping, proc = True, self.proc
+        if proc:
+            self.end(proc)
+
+    def run_json(self, argv, timeout=30):
+        return json.loads(self.output(argv, timeout) or "null")
 
     def hey(self):
         """New email, from HEY's bar plugin (HEY Plus, or the official one)."""
         # Not with -q: that also hides the answer.
         for plugin in ("io.github.sinusas.hey-plus", "37signals.hey"):
-            out = subprocess.run(["omarchy-shell", plugin, "unread"], capture_output=True, text=True,
-                                 timeout=5, stdin=subprocess.DEVNULL).stdout.strip()
+            out = self.output(["omarchy-shell", plugin, "unread"], 5, check=False).strip()
             if out.isdigit():
                 return int(out)
         return 0
 
     def github(self):
-        out = subprocess.run(["gh", "api", "--paginate", "notifications?per_page=100", "--jq", "length"],
-                             capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-        if out.returncode != 0:
-            raise ValueError(out.stderr[:200])
-        return sum(int(n) for n in out.stdout.split())  # one number a page
+        out = self.output(["gh", "api", "--paginate", "notifications?per_page=100", "--jq", "length"], 60)
+        return sum(int(n) for n in out.split())  # one number a page
 
     def fizzy(self):
         data = self.run_json(["fizzy", "notification", "list", "--json", "--quiet"])
@@ -898,6 +970,7 @@ def main():
     apps = bool(config.get("apps", True))
     downloads, claude = Downloads(), Claude()
     busy = Busy() if config.get("busy", True) else None
+    counts, notifications = None, Notifications()
     if apps:
         counts = Counts(config.get("counts") or [], [c for c in config.get("custom") or [] if isinstance(c, dict)])
         counts.start()
@@ -941,11 +1014,15 @@ def main():
                     "streams": [{"node": n, "pids": chain(p, table), "muted": m} for n, p, m in playback],
                     "jobs": [dict(j, pids=chain(j.pop("pid"), table)) for j in jobs],
                     "counts": counts.current(),
+                    "notifications": notifications.current(),
+                    "folder": folder,
                 })
             last = emit(out, last)
     finally:
         for k in kept:
             k.stop()
+        if counts:
+            counts.stop()
 
 
 if __name__ == "__main__":

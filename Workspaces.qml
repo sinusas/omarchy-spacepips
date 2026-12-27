@@ -902,7 +902,7 @@ BarWidget {
   //   bottom-right = what it wants from you: needs you (or failed) > done or unread > unsaved
   // One mark per corner; hovering the icon lists everything, a click goes to the most
   // important. Sources: agents (herdr-agents.py, app-status.py), Hyprland's urgent hint, the
-  // shell's notifications (Service.qml), PipeWire streams and progress files (app-status.py).
+  // shell's notifications, PipeWire streams and progress files (app-status.py).
   property var countsSeen: ({})       // source -> count when one of its windows was last focused
   property var urgentWindows: ({})    // address -> true: Hyprland's urgent hint, until focused
   property var unread: ({})           // address -> notifications since the window was last focused
@@ -910,6 +910,7 @@ BarWidget {
   property var failedUnseen: ({})     // address -> label of a job that failed while you were elsewhere
   property var jobsRunning: ({})      // address -> {job id: label}: jobs seen running, to notice their end
   property var jobsEnded: null        // job id -> when it ended, for those already looked at (null: none yet)
+  property var jobsFrom: undefined    // the folder they are in
   property string focusedAddress: ""
   readonly property int dotSize: Math.max(6, Math.round(Style.font.body * 0.6))
 
@@ -928,7 +929,7 @@ BarWidget {
     if (!root.groupIcons) {
       var shown = root.maxIcons > 0 ? Math.min(tops.length, root.maxIcons) : tops.length
       for (var i = 0; i < shown; i++) parts.push({ text: root.iconFor(tops[i]), count: 1, clients: [tops[i]] })
-      if (tops.length > shown) parts.push({ text: "+" + (tops.length - shown), count: 1, clients: [] })
+      if (tops.length > shown) parts.push({ text: "+" + (tops.length - shown), count: 1, clients: tops.slice(shown), rest: true })
       return parts
     }
     return root.groupParts(tops, root.maxIcons)
@@ -951,34 +952,54 @@ BarWidget {
       groups[group][wantsOf[root.addressKey(tops[k].address)] || "quiet"].push(tops[k])
     }
     var shownGroups = maxIcons > 0 ? Math.min(order.length, maxIcons) : order.length
-    var hidden = 0
+    var hidden = []  // behind "+N", which carries their pips
     for (var j = 0; j < order.length; j++) {
       ["quiet", "ready", "wait"].forEach(function(state) {
         var group = groups[order[j]][state]
         if (group.length === 0) return
         if (j < shownGroups) parts.push({ text: groups[order[j]].icon, count: group.length, clients: group })
-        else hidden += group.length
+        else hidden = hidden.concat(group)
       })
     }
-    if (hidden > 0) parts.push({ text: "+" + hidden, count: 1, clients: [] })
+    if (hidden.length > 0) parts.push({ text: "+" + hidden.length, count: 1, clients: hidden, rest: true })
     return parts
   }
 
   // Service.qml: one per shell, read by the widget on every monitor. It gets the settings from here.
-  readonly property var feed: root.bar && root.bar.shell && typeof root.bar.shell.serviceFor === "function"
+  readonly property var sharedFeed: root.bar && root.bar.shell && typeof root.bar.shell.serviceFor === "function"
     ? root.bar.shell.serviceFor(root.moduleName) : null
+  readonly property var feed: root.sharedFeed || ownFeed.item
+  // Omarchy lets a plugin reach its service from the standard bar only. On another bar this widget
+  // runs its own, once it is clear that the shared one is not just late.
+  property bool sharedFeedLate: false
+  Timer { interval: 3000; running: !root.sharedFeed; onTriggered: root.sharedFeedLate = true }
+  Loader {
+    id: ownFeed
+    active: root.sharedFeedLate && !root.sharedFeed
+    source: "Service.qml"
+  }
   readonly property string feedConfig: JSON.stringify({
     apps: root.appStatus, claude: root.claudeStatus, herdr: root.herdrStatus, busy: root.busyStatus,
     jobs: root.jobsFolder, counts: root.countApps, custom: root.customCounts
   })
-  onFeedChanged: if (root.feed) root.feed.config = root.feedConfig
-  onFeedConfigChanged: if (root.feed) root.feed.config = root.feedConfig
+  // Later, in one go: a bar hands over itself first and the settings after, and what was switched
+  // off must not start in between.
+  readonly property string feedKey: "w" + Math.random()
+  property var attachedTo: null
+  onFeedChanged: Qt.callLater(root.attachToFeed)
+  onFeedConfigChanged: Qt.callLater(root.attachToFeed)
+  function attachToFeed() {
+    if (root.attachedTo && root.attachedTo !== root.feed) root.attachedTo.detach(root.feedKey)
+    root.attachedTo = root.feed
+    if (root.feed) root.feed.attach(root.feedKey, root.feedConfig)
+  }
+  Component.onDestruction: if (root.attachedTo) root.attachedTo.detach(root.feedKey)
 
   readonly property var apps: root.feed ? root.feed.apps
-    : ({ ok: false, live: [], sound: [], streams: [], jobs: [], agents: [], counts: {} })
+    : ({ ok: false, live: [], sound: [], streams: [], jobs: [], agents: [], counts: {}, notifications: null })
   readonly property var herdr: root.feed ? root.feed.herdr
     : ({ ok: false, hosts: [], servers: [], workspaces: {}, agents: [], focusedPane: "" })
-  onAppsChanged: { root.noticeJobs(); root.markAgentsSeen() }
+  onAppsChanged: { root.noticeJobs(); root.markAgentsSeen(); root.countNotifications() }
   onHerdrChanged: root.markAgentsSeen()
 
   readonly property var agentsSeen: root.feed ? root.feed.agentsSeen : ({})
@@ -992,6 +1013,7 @@ BarWidget {
     root.failedUnseen = ({})
     root.jobsRunning = ({})
     root.jobsEnded = null
+    root.notificationKeys = null
   }
 
   // Theme colours for the marks, from the theme's colors.toml.
@@ -1081,7 +1103,6 @@ BarWidget {
 
   Connections {
     target: root.feed
-    function onNotificationsChanged() { root.countNotifications() }
     function onSettingsAsked() { root.openSettingsHere() }
   }
 
@@ -1136,8 +1157,8 @@ BarWidget {
   }
 
   function countNotifications() {
-    if (!root.feed || !root.feed.notificationsReady) return
-    var rows = root.feed.notifications
+    var rows = root.apps.notifications
+    if (!rows) return
     var first = root.notificationKeys === null
     var known = first ? {} : root.notificationKeys
     // Kept after a row is gone: on its way from one file to the other it is in neither.
@@ -1362,6 +1383,12 @@ BarWidget {
   // cancelled: no mark. (None either when it ended in front of you, or was only a busy spell.)
   function noticeJobs() {
     if (!root.apps.ok || !root.appStatus) return
+    // Another folder: what ended there before is not news.
+    if (root.apps.folder !== root.jobsFrom) {
+      root.jobsFrom = root.apps.folder
+      root.jobsRunning = ({})
+      root.jobsEnded = null
+    }
     var byId = {}
     var all = root.apps.jobs || []
     for (var a = 0; a < all.length; a++) byId[all[a].id] = all[a]
@@ -1831,11 +1858,12 @@ BarWidget {
     // Both marks are centred on the icon's right edge: one near the top, one
     // near the bottom; half a mark sticks out past it. The ×N count is its own
     // Text after the marks, so they neither cover it nor cut into it.
-    readonly property real dotX: glyph.contentWidth - root.dotSize / 2
+    // "+N" is digits, which must stay whole: beside it, not on it.
+    readonly property real dotX: iconCell.part.rest ? glyph.contentWidth + 1 : glyph.contentWidth - root.dotSize / 2
     readonly property real topY: Math.round(root.dotSize * 0.1)
     readonly property real bottomY: glyph.contentHeight - root.dotSize - Math.round(root.dotSize * 0.15)
 
-    readonly property real markRoom: iconCell.badged ? root.dotSize / 2 : 0
+    readonly property real markRoom: iconCell.badged ? iconCell.dotX + root.dotSize - glyph.contentWidth : 0
     readonly property real countX: glyph.implicitWidth + (iconCell.badged ? iconCell.markRoom + 1 : 0)
 
     // On a bar at the side the count goes under the icon: there is no room beside it.
@@ -2193,6 +2221,24 @@ BarWidget {
               font.pixelSize: root.vertical ? Style.font.icon : Style.font.body
             }
 
+            // Without icons the number carries the pips.
+            Item {
+              readonly property var marks: root.showIcons ? null : root.marksFor(root.clientsFor(pill.workspace))
+              visible: marks !== null && (marks.doing !== "" || marks.wants !== "")
+              implicitWidth: root.dotSize
+              implicitHeight: 2 * root.dotSize + 1
+              StatusDot {
+                visible: parent.marks !== null && parent.marks.doing !== ""
+                status: parent.marks ? parent.marks.doing : ""
+                fraction: parent.marks ? parent.marks.progress : 0
+              }
+              StatusDot {
+                y: root.dotSize + 1
+                visible: parent.marks !== null && parent.marks.wants !== ""
+                status: parent.marks ? parent.marks.wants : ""
+              }
+            }
+
             // One cell per icon, so each can carry its own dots (see "app status corners").
             // Hovering an icon with dots lists everything; a click goes to the most important.
             Line {
@@ -2222,7 +2268,7 @@ BarWidget {
                   dim: pill.dim
                   onListedHovered: (over) => pill.dotsHovered = over
                   onActivated: (marks) => root.activateMarks(pill.workspaceId, marks)
-                  onMenuRequested: root.openWindowMenu(windowIcon, modelData.clients, false)
+                  onMenuRequested: if (!modelData.rest) root.openWindowMenu(windowIcon, modelData.clients, false)
                 }
               }
             }

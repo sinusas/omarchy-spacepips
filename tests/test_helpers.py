@@ -1,9 +1,11 @@
 """python3 -m unittest discover tests"""
+import fcntl
 import importlib.util
 import json
 import os
 import pty
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -159,6 +161,63 @@ class JobCommand(Folder):
         self.assertEqual(sorted(os.listdir(self.dir)), ["new.json", "theirs.json"])
 
 
+    def test_it_leaves_files_that_are_not_its_own(self):
+        notes = self.dir + "/notes.json"
+        with open(notes, "w") as f:
+            f.write("[1]")
+        for args in (("set", "notes", "0.5"), ("clear", "notes")):
+            self.assertNotEqual(self.run_job(*args)[0], 0)
+            with open(notes) as f:
+                self.assertEqual(f.read(), "[1]")
+        self.assertEqual(self.run_job("clear", "never-was")[0], 0)
+
+    def test_a_bad_id_writes_nothing(self):
+        for bad in ("bad id", "../x"):
+            self.assertNotEqual(self.run_job("set", bad, "0.5")[0], 0)
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_one_at_a_time(self):
+        fd = os.open(self.dir, os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        job = subprocess.Popen([sys.executable, os.path.join(HERE, "..", "job.py"), "set", "x", "0.5"],
+                               env={**os.environ, "SPACEPIPS_JOBS": self.dir})
+        self.assertRaises(subprocess.TimeoutExpired, job.wait, 0.7)
+        self.assertEqual(os.listdir(self.dir), [])
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        self.assertEqual(job.wait(8), 0)
+        self.assertEqual(os.listdir(self.dir), ["x.json"])
+
+
+class Notifications(Folder):
+    def write(self, name, rows):
+        with open(f"{self.dir}/{name}.json", "w") as f:
+            f.write(rows if isinstance(rows, str) else json.dumps(rows))
+
+    def test_only_the_sender_is_kept(self):
+        self.write("live", [{"key": "k", "app": "a", "summary": "secret", "body": "secret", "senderPid": 5}])
+        rows = status.Notifications(self.dir).current()
+        self.assertEqual(rows, [{"key": "k", "app": "a", "appIcon": "", "source": "", "senderPid": 5}])
+
+    def test_the_newest_on_screen_and_in_the_history(self):
+        self.assertEqual(status.Notifications(self.dir).current(), [])  # none ever
+        self.write("live", [{"key": f"l{i}"} for i in range(60)])        # oldest first
+        self.write("history", [{"key": f"h{i}"} for i in range(60)])     # newest first
+        keys = [r["key"] for r in status.Notifications(self.dir).current()]
+        self.assertIn("l59", keys)
+        self.assertIn("h0", keys)
+        self.assertNotIn("h59", keys)
+
+    def test_caught_while_being_written(self):
+        notes = status.Notifications(self.dir)
+        self.write("live", '[{"key":')
+        self.assertIsNone(notes.current())
+        self.write("live", [{"key": "a"}])
+        self.assertEqual([r["key"] for r in notes.current()], ["a"])
+        self.write("live", '[{"key": "a"}, {')
+        self.assertEqual([r["key"] for r in notes.current()], ["a"])
+
+
 class Commands(Folder):
     """With stand-ins for the programs that app-status.py starts."""
 
@@ -201,7 +260,10 @@ class Commands(Folder):
     def test_nothing_is_left_running(self):
         self.program("pw-dump", f"echo $$ >> {self.dir}/pids; exec sleep 60")
         self.program("dbus-monitor", f"echo $$ >> {self.dir}/pids; exec sleep 60")
-        config = json.dumps({"apps": True, "claude": False, "busy": False, "jobs": self.dir})
+        # A count whose command started one of its own.
+        self.program("slow", f"sleep 60 & echo $! > {self.dir}/started; echo $$ >> {self.dir}/pids; wait")
+        config = json.dumps({"apps": True, "claude": False, "busy": False, "jobs": self.dir,
+                             "custom": [{"name": "slow", "command": [self.dir + "/slow"]}]})
         for stop in ("terminate", "kill", "stdin"):
             if stop == "kill" and not shutil.which("setpriv"):
                 continue
@@ -209,16 +271,22 @@ class Commands(Folder):
                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
             pids = []
             deadline = time.monotonic() + 8
-            while len(pids) < 2 and time.monotonic() < deadline:
+            while len(pids) < 3 and time.monotonic() < deadline:
                 time.sleep(0.1)
                 if os.path.exists(self.dir + "/pids"):
                     with open(self.dir + "/pids") as f:
                         pids = [int(n) for n in f.read().split()]
-            self.assertEqual(len(pids), 2, stop)
+            self.assertEqual(len(pids), 3, stop)
+            with open(self.dir + "/started") as f:
+                started = int(f.read())
             bar.stdin.close() if stop == "stdin" else getattr(bar, stop)()
             bar.wait(8)
             bar.stdin.close()
             time.sleep(0.3)
+            if stop == "kill":  # nobody is left to end what a command started: only the commands go
+                os.kill(started, signal.SIGKILL)
+            else:
+                pids.append(started)
             self.assertEqual([p for p in pids if os.path.exists(f"/proc/{p}")], [], stop)
             os.remove(self.dir + "/pids")
 
