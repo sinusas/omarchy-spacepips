@@ -11,8 +11,8 @@
     "bar-widget"
   ],
   "entryPoints": {
-    "service": "Service.qml",
-    "barWidget": "Workspaces.qml"
+    "service": "ui/Service.qml",
+    "barWidget": "ui/Workspaces.qml"
   },
   "barWidget": {
     "displayName": "Spacepips",

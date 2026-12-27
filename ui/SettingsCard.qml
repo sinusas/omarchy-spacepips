@@ -54,7 +54,7 @@ KeyboardPanel {
   contentHeight: card.fittedContentHeight(header.height + column.implicitHeight, Style.space(820))
 
   property FileView manifest: FileView {
-    path: decodeURIComponent(String(Qt.resolvedUrl("manifest.json")).replace(/^file:\/\//, ""))
+    path: decodeURIComponent(String(Qt.resolvedUrl("../manifest.json")).replace(/^file:\/\//, ""))
     onLoaded: {
       var found = {}
       JSON.parse(text()).barWidget.schema.forEach(function(option) { found[option.key] = option })

@@ -858,7 +858,7 @@ BarWidget {
 
   // The user's own agent draws it, in a terminal, and is told only the app's name and class:
   // window titles can hold anything, so none goes into the prompt.
-  readonly property string drawScript: decodeURIComponent(String(Qt.resolvedUrl("draw-icon.py")).replace(/^file:\/\//, ""))
+  readonly property string drawScript: decodeURIComponent(String(Qt.resolvedUrl("../scripts/draw-icon.py")).replace(/^file:\/\//, ""))
   function drawIcon(cls) {
     // The name only if a desktop entry gives it: the class is the app's own say.
     var entry = DesktopEntries.heuristicLookup(cls)

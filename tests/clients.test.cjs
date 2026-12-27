@@ -5,7 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 // Exercise the actual model helpers without requiring a running QML engine.
-const source = readFileSync(join(__dirname, '..', 'Workspaces.qml'), 'utf8');
+const source = readFileSync(join(__dirname, '..', 'ui', 'Workspaces.qml'), 'utf8');
 function helper(name) {
   const start = source.indexOf(`  function ${name}(`);
   assert.notEqual(start, -1);
@@ -472,7 +472,7 @@ test('hidden workspaces: by name, or with a command', () => {
 test('the settings card and the widget agree with the manifest', () => {
   const read = f => readFileSync(join(__dirname, '..', f), 'utf8');
   const schema = JSON.parse(read('manifest.json')).barWidget.schema;
-  const card = read('SettingsCard.qml');
+  const card = read('ui/SettingsCard.qml');
   for (const option of schema) {
     const used = source.match(new RegExp(`root\\.setting\\("${option.key}", ([^)]*)\\)`));
     assert.ok(used, option.key + ' is not read by the widget');
@@ -573,7 +573,7 @@ test('jobs that ended in another folder are not news', () => {
 });
 
 test('the service: what is switched off is gone at once, and it stops after its last widget', () => {
-  const service = readFileSync(join(__dirname, '..', 'Service.qml'), 'utf8');
+  const service = readFileSync(join(__dirname, '..', 'ui', 'Service.qml'), 'utf8');
   const calls = [];
   const root = { noApps: { ok: false, agents: [], jobs: [] }, options: null, widgets: {}, config: '' };
   const context = vm.createContext({ root, unused: { stop: () => calls.push('stop'), restart: () => calls.push('restart') } });

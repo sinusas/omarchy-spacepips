@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), os.path.join(HERE, "..", name + ".py"))
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), os.path.join(HERE, "..", "scripts", name + ".py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -136,7 +136,7 @@ class Jobs(Folder):
 
 class JobCommand(Folder):
     def run_job(self, *args):
-        code = subprocess.run([sys.executable, os.path.join(HERE, "..", "job.py"), *args], env={**os.environ, "SPACEPIPS_JOBS": self.dir}).returncode
+        code = subprocess.run([sys.executable, os.path.join(HERE, "..", "scripts", "job.py"), *args], env={**os.environ, "SPACEPIPS_JOBS": self.dir}).returncode
         return code, [j["state"] for j in status.read_jobs(time.time(), self.dir)]
 
     def test_run(self):
@@ -146,7 +146,7 @@ class JobCommand(Folder):
         self.assertEqual([n for n in os.listdir(self.dir) if not n.endswith(".json")], [])
 
     def test_the_commands_own_pid_option(self):
-        out = subprocess.run([sys.executable, os.path.join(HERE, "..", "job.py"), "run", "Echo", "--", "echo", "tool", "--pid", "123"],
+        out = subprocess.run([sys.executable, os.path.join(HERE, "..", "scripts", "job.py"), "run", "Echo", "--", "echo", "tool", "--pid", "123"],
                              env={**os.environ, "SPACEPIPS_JOBS": self.dir}, capture_output=True, text=True).stdout
         self.assertEqual(out, "tool --pid 123\n")
         self.assertNotEqual(self.run_job("set", "x", "0.5", "--pid")[0], 0)
@@ -180,7 +180,7 @@ class JobCommand(Folder):
         fd = os.open(self.dir, os.O_RDONLY)
         self.addCleanup(os.close, fd)
         fcntl.flock(fd, fcntl.LOCK_EX)
-        job = subprocess.Popen([sys.executable, os.path.join(HERE, "..", "job.py"), "set", "x", "0.5"],
+        job = subprocess.Popen([sys.executable, os.path.join(HERE, "..", "scripts", "job.py"), "set", "x", "0.5"],
                                env={**os.environ, "SPACEPIPS_JOBS": self.dir})
         self.assertRaises(subprocess.TimeoutExpired, job.wait, 0.7)
         self.assertEqual(os.listdir(self.dir), [])
@@ -267,7 +267,7 @@ class Commands(Folder):
         for stop in ("terminate", "kill", "stdin"):
             if stop == "kill" and not shutil.which("setpriv"):
                 continue
-            bar = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "..", "app-status.py"), config],
+            bar = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "..", "scripts", "app-status.py"), config],
                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
             pids = []
             deadline = time.monotonic() + 8

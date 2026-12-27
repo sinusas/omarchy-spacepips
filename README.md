@@ -98,7 +98,7 @@ to draw.
   transcript. Turn it off with `claudeStatus`.
 - "Draw an app's icon…" starts your agent with a fixed text, which goes to that agent's AI service like
   anything else you ask it. It holds the app's name, its window class and the paths of the icon and of
-  this plugin (so your user name too), never a window's title. The whole text is in [`draw-icon.py`](draw-icon.py).
+  this plugin (so your user name too), never a window's title. The whole text is in [`draw-icon.py`](scripts/draw-icon.py).
 - It writes to `~/.config/spacepips`, `~/.cache/spacepips` and `~/.local/state/spacepips`, and the settings
   card saves to the widget's entry in `~/.config/omarchy/shell.json`. `job.py` removes its own old files from
   the jobs folder; nothing else there is touched.
@@ -140,16 +140,16 @@ App names and logos belong to their owners. Spacepips itself only uses the icons
 <details id="progress-from-your-scripts">
 <summary><b>Progress from your scripts</b></summary>
 
-`job.py` in the plugin folder shows a job on the window it runs in:
+`scripts/job.py` in the plugin folder shows a job on the window it runs in:
 
 ```bash
-alias pip-run='python3 ~/.config/omarchy/plugins/io.github.sinusas.spacepips/job.py run'
+alias pip-run='python3 ~/.config/omarchy/plugins/io.github.sinusas.spacepips/scripts/job.py run'
 pip-run "Build" -- make
 ```
 
 Blue while it runs, green when it is done, amber if it failed. `job.py --help` lists the rest, such as
 `set render 0.4 "Frame 40/100"` for a real percentage. A program can also write the file itself; the
-format is at the top of [`app-status.py`](app-status.py).
+format is at the top of [`app-status.py`](scripts/app-status.py).
 
 </details>
 

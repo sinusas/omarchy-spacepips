@@ -96,7 +96,7 @@ Item {
   }
   Timer { id: herdrRestart; interval: 5000; onTriggered: { interval = 5000; root.herdrHeld = false } }
 
-  function script(name) { return decodeURIComponent(String(Qt.resolvedUrl(name)).replace(/^file:\/\//, "")) }
+  function script(name) { return decodeURIComponent(String(Qt.resolvedUrl("../scripts/" + name)).replace(/^file:\/\//, "")) }
   function parsed(line) {
     try {
       var data = JSON.parse(line)
