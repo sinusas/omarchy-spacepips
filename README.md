@@ -29,6 +29,15 @@ green pip. The colors come from your theme.
 Windows of one app share an icon with a count (`×3`), but a window that needs you or has finished
 gets its own, so you can see that it is one of the three.
 
+### The workspace behind them
+
+| Background | Means |
+| --- | --- |
+| Shaded | The workspace you are on (fainter on a monitor that does not have the keyboard) |
+| Lightly shaded | The pointer is on it |
+| Filled with your theme's urgent color | A window there asked for attention, until you look at it; that window also has an amber pip |
+| None, text a little dimmer | Any other workspace |
+
 ## What it notices
 
 - **Coding agents.** Claude Code in any terminal, inside tmux too, and every agent that
@@ -108,15 +117,22 @@ Your icons stay in `~/.config/spacepips`; delete that folder if you don't want t
 
 ## What it reads and runs
 
-Everything stays on your computer, except the counts you turn on yourself.
+Everything stays on your computer, except the counts you turn on yourself and what you ask your agent
+to draw.
 
-- Two small Python programs run while the bar does. They read the process list, PipeWire, the names
-  of unfinished files in your download folder, and Omarchy's notifications.
+- Two small Python programs run while the bar does. They read the process list, PipeWire, progress
+  that apps send over D-Bus, the names of unfinished files in your download folder, and the jobs folder.
+- From Omarchy's notification files (`~/.local/state/omarchy/notifications`) it keeps who sent each
+  one, never what it says.
+- New email is a number it asks HEY's bar plugin for. GitHub and Fizzy counts come from `gh` and `fizzy`.
 - For Claude Code they read `~/.claude/sessions` and the title of each open session from its
-  transcript. Nothing is sent anywhere. Turn it off with `claudeStatus`.
-- "Draw an app's icon…" starts your agent with a fixed text that names the app and its window class, never
-  a window's title. The whole text is in [`draw-icon.py`](draw-icon.py).
-- It writes only to `~/.config/spacepips`, `~/.cache/spacepips` and `~/.local/state/spacepips`.
+  transcript. Turn it off with `claudeStatus`.
+- "Draw an app's icon…" starts your agent with a fixed text, which goes to that agent's AI service like
+  anything else you ask it. It holds the app's name, its window class and the paths of the icon and of
+  this plugin (so your user name too), never a window's title. The whole text is in [`draw-icon.py`](draw-icon.py).
+- It writes to `~/.config/spacepips`, `~/.cache/spacepips` and `~/.local/state/spacepips`, and the settings
+  card saves to the widget's entry in `~/.config/omarchy/shell.json`. `job.py` removes its own old files from
+  the jobs folder; nothing else there is touched.
 
 ## Settings
 
@@ -148,7 +164,7 @@ Everything on the card, and a few things that need typing, can also be set on th
 | `unsavedStatus` | `true` | The ring for unsaved changes. |
 | `countApps` | `["hey"]` | Unread counts to show: `hey` (needs a HEY plugin), `github`, `fizzy`. |
 | `customCounts` | `[]` | [Counts from any command](#counts-from-any-command). |
-| `hiddenWorkspaces` | `[]` | Workspaces that stay off the bar until a window there wants you: a name, or `{"name": "agent", "show": "command that brings it up"}`. |
+| `hiddenWorkspaces` | `[]` | Workspaces that stay off the bar until a window there wants you, or you go there: a name, or `{"name": "agent", "show": "command that brings it up"}`. |
 | `jobsFolder` | `~/.cache/spacepips/jobs` | Where [scripts](#progress-from-your-scripts) leave their progress. |
 | `localWorkspaceNumbers`, `workspacesPerMonitor`, `omarchyMonitorBlocks` | `false`, `10`, `false` | Numbering with several monitors, below. |
 
