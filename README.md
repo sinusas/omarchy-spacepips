@@ -66,10 +66,10 @@ It takes its colors from your Omarchy theme, light or dark. The pictures use Tok
 
 ```bash
 omarchy plugin add https://github.com/sinusas/omarchy-spacepips.git --enable
-omarchy plugin disable omarchy.workspaces
 ```
 
-The second line takes the standard workspace list off the bar, so you don't have two.
+Spacepips takes the place of Omarchy's own workspace list. That one comes back, in the same spot, when you
+turn Spacepips off or remove it.
 
 It needs Omarchy with shell plugin support and its default Nerd Font. `python3` and `pw-dump`, which it uses,
 come with Omarchy. Only if you turn those counts on: `gh` for GitHub, `fizzy` for Fizzy.
@@ -78,10 +78,9 @@ come with Omarchy. Only if you turn those counts on: `gh` for GitHub, `fizzy` fo
 
 ```bash
 omarchy plugin remove io.github.sinusas.spacepips
-omarchy bar put omarchy.workspaces --section left --index 1
 ```
 
-The second line puts the standard list back. Your icons stay in `~/.config/spacepips`; delete that folder if
+Your icons stay in `~/.config/spacepips`; delete that folder if
 you don't want them.
 
 ## What it reads and runs
@@ -99,6 +98,8 @@ to draw.
 - "Draw an app's icon…" starts your agent with a fixed text, which goes to that agent's AI service like
   anything else you ask it. It holds the app's name, its window class and the paths of the icon and of
   this plugin (so your user name too), never a window's title. The whole text is in [`draw-icon.py`](scripts/draw-icon.py).
+  Omarchy starts most agents so that they act without asking first. If you have not chosen one, the text goes
+  on your clipboard and Omarchy's agents panel opens.
 - It writes to `~/.config/spacepips`, `~/.cache/spacepips` and `~/.local/state/spacepips`, and the settings
   card saves to the widget's entry in `~/.config/omarchy/shell.json`. `job.py` removes its own old files from
   the jobs folder; nothing else there is touched.
@@ -173,6 +174,8 @@ A green pip when a command's number is above zero and you have not looked at tha
 `count`; `{since}` becomes the time you last looked, in UTC. With `launch` (a desktop entry's name) the
 app's icon also shows up on its own while something is new and the app is closed; a click opens it.
 `launchClass` picks that icon, by window class.
+
+Other programs can see a command while it runs, so keep passwords and keys out of it.
 
 </details>
 

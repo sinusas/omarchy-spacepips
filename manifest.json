@@ -5,7 +5,10 @@
   "version": "1.0.0",
   "author": "Kevin Sinusas",
   "license": "MIT",
-  "description": "Your workspaces in the Omarchy bar, with small pips on the app icons for what is working, finished or waiting for you: coding agents, downloads, renders, unread messages, a live microphone. Replaces the standard workspace list: turn that one off after installing. Built on Decent Workspaces.",
+  "description": "Your workspaces in the Omarchy bar, with small pips on the app icons for what is working, finished or waiting for you: coding agents, downloads, renders, unread messages, a live microphone. Takes the place of the standard workspace list, which comes back if you remove it. Built on Decent Workspaces.",
+  "omarchy": {
+    "clonedFrom": "omarchy.workspaces"
+  },
   "kinds": [
     "service",
     "bar-widget"
