@@ -20,14 +20,25 @@ function helper(name) {
   return source.slice(start, end);
 }
 function model() {
-  const root = { liveClients: [], clientsLoaded: true, showIcons: true, maxIcons: 0, iconFor: c => c.class };
+  const root = { liveClients: [], clientsLoaded: true, showIcons: true, maxIcons: 0, iconFor: c => c.class,
+                 groupIcons: false, herdrStatus: true, herdr: { hosts: [] } };
   const context = vm.createContext({ root });
-  for (const name of ['clientsFor', 'hasWindows', 'iconsFor']) {
+  for (const name of ['addressKey', 'clientsFor', 'hasWindows', 'iconParts', 'groupParts', 'hiddenEntry', 'hiddenWanting']) {
     vm.runInContext(helper(name), context);
     root[name] = context[name];
   }
+  // What a workspace's icons read as: "chat ×2 terminal".
+  root.iconsFor = workspace => Array.from(root.iconParts(workspace), p => p.text + (p.count > 1 ? ' ×' + p.count : '')).join(' ');
   return root;
 }
+// A property written as a JavaScript value, from the source.
+function property(name) {
+  const at = source.indexOf(`readonly property var ${name}: `);
+  assert.notEqual(at, -1);
+  const from = at + `readonly property var ${name}: `.length;
+  return vm.runInNewContext('(' + source.slice(from, source.indexOf('\n  ]', from) + 4) + ')');
+}
+const site = host => cls => cls.startsWith('chrome-' + host + '_');
 const client = (address, workspaceId, cls = 'app', extra = {}) => ({
   address, workspace: { id: workspaceId }, class: cls,
   mapped: true, hidden: false, ...extra
@@ -116,4 +127,368 @@ test('events during a running query schedule one follow-up', () => {
   assert.equal(starts, 1);
   context.refreshClients();
   assert.equal(clientsProc.running, true);
+});
+
+// Each icon part carries its windows, so the status marks can sit on it.
+test('icon parts carry the windows behind each icon', () => {
+  const root = model();
+  root.liveClients = [client('0x1', 1, 'ghostty', { pid: 42 }), client('0x2', 1, 'zen', { pid: 7 })];
+  const parts = root.iconParts({ id: 1 });
+  assert.deepEqual(JSON.parse(JSON.stringify(parts.map(p => [p.text, p.clients.map(c => c.address)]))), [['ghostty', ['0x1']], ['zen', ['0x2']]]);
+  root.groupIcons = true;
+  root.liveClients.push(client('0x3', 1, 'ghostty', { pid: 9 }));
+  assert.deepEqual(JSON.parse(JSON.stringify(root.iconParts({ id: 1 })[0].clients.map(c => c.address))), ['0x1', '0x3']);
+});
+
+// The two corners. Top-right = doing (live > progress > work > sound),
+// bottom-right = wants (wait > ready); the rest only in the hover lines.
+function marksModel(extra = {}) {
+  const root = Object.assign({
+    liveClients: [], herdrStatus: true, appStatus: true, monitorFocused: true,
+    herdr: { hosts: [], workspaces: {}, agents: [] }, agentsSeen: {},
+    apps: { live: [], sound: [], jobs: [], counts: {} }, urgentWindows: {}, unread: {}, doneUnseen: {}, failedUnseen: {}, jobsRunning: {},
+    doingRank: { live: 0, progress: 1, work: 2, sound: 3, busy: 4 }, wantsRank: { wait: 0, ready: 1, unsaved: 2 },
+    busyStatus: true, unsavedStatus: true, mediaWindows: {}, countsSeen: {}, currentCounts: {},
+    busyIgnore: '^(zen|chrome-.*|com\\.mitchellh\\.ghostty|org\\.omarchy\\..*)$',
+    countSources: { github: site('github.com'), classwork: site('classroom.google.com') }, iconFor: c => c.class,
+    customCounts: [{ name: 'classwork', launch: 'Classwork', launchClass: 'chrome-classroom.google.com__h-Default', text: 'turned in' }],
+    browsers: property('browsers'),
+  }, extra);
+  const context = vm.createContext({ root });
+  for (const name of ['addressKey', 'chainTarget', 'windowMatches', 'jobsFor', 'herdrWorkspaceOf', 'webApp', 'isBrowser', 'agentsIn', 'herdrAgentsIn', 'claudeIn', 'agentState', 'customCount', 'marksFor', 'notificationWindow', 'countFor', 'countLine', 'closedApps', 'streamsOf', 'unsaved', 'noticeJobs']) {
+    vm.runInContext(helper(name), context);
+    root[name] = context[name];
+  }
+  const byPid = {};
+  for (const c of root.liveClients) byPid[c.pid] = (byPid[c.pid] || 0) + 1;
+  root.windowsByPid = byPid;
+  root.herdrNamedWorkspaces = {};
+  const live = {}, sound = {};
+  for (const ch of root.apps.live) { const p = root.chainTarget(ch.pids); if (p) live[p] = ch.what; }
+  for (const ch of root.apps.sound) { const p = root.chainTarget(ch); if (p && byPid[p] === 1) sound[p] = true; }
+  root.streamPids = { live, sound };
+  root.notificationSkip = ['herdr', 'claude', 'omarchy-action', 'notify-send'];
+  const hostWin = root.liveClients.find(c => (root.herdr.hosts || []).includes(c.pid));
+  root.herdrWindowPid = hostWin ? hostWin.pid : 0;
+  root.unsavedPattern = /^\*|\*$|\*\s+[-–—|:]|\s[-–—]\s.*\*\s|●|\(\*\)|\[modified\]|\(modified\)/i;
+  return root;
+}
+
+test('a call shows live, not sound; urgent wins the bottom corner', () => {
+  const zen = client('0xa', 1, 'zen', { pid: 10 });
+  const root = marksModel({ liveClients: [zen],
+    apps: { live: [{ pids: [11, 10, 1], what: ['camera', 'mic'] }], sound: [[12, 10, 1]], jobs: [] },
+    urgentWindows: { a: true }, unread: { a: 2 } });
+  const m = root.marksFor([zen]);
+  assert.equal(m.doing, 'live');
+  assert.equal(m.wants, 'wait');
+  assert.ok(m.lines.some(l => l.startsWith('2 unread')));
+  assert.ok(m.lines.includes('Playing sound'));
+  assert.ok(m.lines.includes('Live: camera, mic'));
+});
+
+test('progress goes to the nearest window up the chain and shows the slowest job', () => {
+  const term = client('0xt', 1, 'com.mitchellh.ghostty', { pid: 20 });
+  const blender = client('0xb', 1, 'blender', { pid: 30 });
+  const root = marksModel({ liveClients: [term, blender], apps: { live: [], sound: [], jobs: [
+    { pids: [30, 20, 1], kind: 'progress', fraction: 0.6, state: 'running', label: 'Frame 6/10' },
+    { pids: [30, 20, 1], kind: 'progress', fraction: 0.2, state: 'running', label: 'Bake' }] } });
+  assert.equal(root.marksFor([term]).doing, '');
+  const m = root.marksFor([blender]);
+  assert.equal(m.doing, 'progress');
+  assert.equal(m.progress, 0.2);
+});
+
+test('sound from a process behind several windows marks none of them', () => {
+  const a = client('0x1', 1, 'chrome-app.hey.com__-Default', { pid: 5 });
+  const b = client('0x2', 1, 'chrome-classroom.google.com__-Default', { pid: 5 });
+  const root = marksModel({ liveClients: [a, b], apps: { live: [], sound: [[6, 5]], jobs: [] } });
+  assert.equal(root.marksFor([a]).doing, '');
+});
+
+test('herdr: blocked wins the bottom, working takes the top, done stays in the list', () => {
+  const h = client('0xh', 2, 'org.omarchy.herdr', { pid: 40, title: 'laptop: Work' });
+  const root = marksModel({ liveClients: [h], herdr: { hosts: [40], workspaces: {}, agents: [
+    { pane: 'p1', ws: 'w1', status: 'blocked', agent: 'claude' },
+    { pane: 'p2', ws: 'w1', status: 'working', agent: 'codex' },
+    { pane: 'p3', ws: 'w1', status: 'done', agent: 'pi', completion: 3 }] } });
+  const m = root.marksFor([h]);
+  assert.equal(m.doing, 'work');
+  assert.equal(m.wants, 'wait');
+  assert.ok(m.lines.some(l => l.startsWith('Finished · pi')));
+  assert.equal(m.target.pane, 'p1');
+});
+
+test('notifications find their window: web app by site, terminal by pid, herdr skipped', () => {
+  const hey = client('0x1', 1, 'chrome-app.hey.com__-Default', { pid: 5 });
+  const term = client('0x2', 1, 'com.mitchellh.ghostty', { pid: 9 });
+  const root = marksModel({ liveClients: [hey, term] });
+  assert.equal(root.notificationWindow({ app: 'Chromium', source: 'https://app.hey.com' }), '1');
+  assert.equal(root.notificationWindow({ app: '', appIcon: 'x', senderPid: 9 }), '2');
+  assert.equal(root.notificationWindow({ app: 'herdr', senderPid: 9 }), '');
+  assert.equal(root.notificationWindow({ app: 'Chromium', source: 'mail.google.com' }), '');
+});
+
+test('a pane process lands on the herdr window; downloads and busy spells are working arcs', () => {
+  const h = client('0xh', 1, 'org.omarchy.herdr', { pid: 40 });
+  const zen = client('0xz', 2, 'zen', { pid: 50 });
+  const root = marksModel({ liveClients: [h, zen], herdr: { hosts: [40], servers: [99], agents: [] },
+    apps: { live: [], sound: [], jobs: [
+      { pids: [77, 99, 1], kind: 'progress', fraction: 0.3, state: 'running', label: 'Uploading' },
+      { pids: [51, 50, 1], kind: 'download', fraction: null, state: 'running', label: 'Downloading x · 3 MB' },
+      { pids: [50, 1], kind: 'busy', fraction: null, state: 'running', label: 'Busy' }] } });
+  assert.equal(root.marksFor([h]).doing, 'progress');
+  const z = root.marksFor([zen]);
+  assert.equal(z.doing, 'work');
+  assert.ok(z.lines.some(l => l.startsWith('Downloading x')));
+  assert.ok(!z.lines.some(l => l.startsWith('Busy')));   // zen is in busyIgnore
+});
+
+test('media paused beats an open stream; playing marks a web app by its page', () => {
+  const yt = client('0xy', 1, 'chrome-www.youtube.com__-Default', { pid: 5 });
+  const root = marksModel({ liveClients: [yt], apps: { live: [], sound: [[6, 5]], jobs: [] }, mediaWindows: { y: 'playing' } });
+  assert.equal(root.marksFor([yt]).doing, 'sound');
+  const paused = marksModel({ liveClients: [client('0xb', 1, 'blender', { pid: 8 })], apps: { live: [], sound: [[8]], jobs: [] }, mediaWindows: { b: 'paused' } });
+  assert.equal(paused.marksFor(paused.liveClients).doing, '');
+});
+
+test('counts mark green until seen; unsaved is the quietest mark', () => {
+  const gh = client('0xg', 1, 'chrome-github.com__-Default', { pid: 5 });
+  const root = marksModel({ liveClients: [gh], currentCounts: { github: 2 } });
+  assert.equal(root.marksFor([gh]).wants, 'ready');
+  root.countsSeen = { github: 2 };
+  assert.equal(root.marksFor([gh]).wants, '');
+  const b = client('0xb', 1, 'blender', { pid: 8, title: '* scene.blend - Blender 5.2' });
+  const r2 = marksModel({ liveClients: [b] });
+  assert.equal(r2.marksFor([b]).wants, 'unsaved');
+  const t = client('0xt', 1, 'com.mitchellh.ghostty', { pid: 9, title: 'vim *notes*' });
+  assert.equal(r2.unsaved(t), false);
+});
+
+test('a file can name its window: presenting is live on Remmina, a poll fills on its web page', () => {
+  const rem = client('0xr', 3, 'org.remmina.Remmina', { pid: 60, title: 'Presenting Seat 4' });
+  const con = client('0xc', 3, 'chrome-poll.local__-Default', { pid: 5, title: 'Poll' });
+  const other = client('0xo', 3, 'chrome-github.com__-Default', { pid: 5 });
+  const root = marksModel({ liveClients: [rem, con, other], apps: { live: [], sound: [], jobs: [
+    { pids: [], kind: 'progress', windowClass: '^org\\.remmina\\.Remmina$', windowTitle: '^Presenting', live: true, fraction: null, state: 'running', label: 'Presenting Seat 4' },
+    { pids: [], kind: 'progress', windowClass: '^chrome-poll\\.local__', fraction: 0.5, state: 'running', label: 'Question: 12/24 answered', wants: 'wait' }] } });
+  assert.equal(root.marksFor([rem]).doing, 'live');
+  const c = root.marksFor([con]);
+  assert.equal(c.doing, 'progress');
+  assert.equal(c.wants, 'wait');
+  assert.equal(root.marksFor([other]).doing, '');
+});
+
+// Windows of one app share an icon only while they want the same thing.
+test('grouped icons split on green and amber, and count within each', () => {
+  const root = model();
+  root.groupIcons = true;
+  root.liveClients = ['0x1', '0x2', '0x3', '0x4', '0x5'].map(a => client(a, 1, 'zen')).concat(client('0x6', 1, 'blender'));
+  const shape = () => JSON.parse(JSON.stringify(root.iconParts({ id: 1 }).map(p => [p.text, p.count, p.clients.map(c => c.address)])));
+  assert.deepEqual(shape(), [['zen', 5, ['0x1', '0x2', '0x3', '0x4', '0x5']], ['blender', 1, ['0x6']]]);
+  root.wantsByWindow = { 1: 'wait', 2: 'ready', 4: 'ready' };
+  assert.deepEqual(shape(), [['zen', 2, ['0x3', '0x5']], ['zen', 2, ['0x2', '0x4']], ['zen', 1, ['0x1']], ['blender', 1, ['0x6']]]);
+  root.maxIcons = 1;   // the cap counts apps, and hides none of a shown app's windows
+  assert.deepEqual(shape().map(p => p.slice(0, 2)), [['zen', 2], ['zen', 2], ['zen', 1], ['+1', 1]]);
+});
+
+test('a job that ends: done is green, failed is amber, gone is nothing', () => {
+  const end = (last, focused = '') => {
+    const w = client('0xt', 1, 'com.mitchellh.ghostty', { pid: 20 });
+    const job = { id: 'run-1', pids: [30, 20, 1], kind: 'progress', fraction: null, state: 'running', label: 'Build' };
+    const root = marksModel({ liveClients: [w], focusedAddress: focused, apps: { ok: true, live: [], sound: [], jobs: [job] } });
+    root.noticeJobs();
+    root.apps = { ok: true, live: [], sound: [], jobs: last ? [Object.assign({}, job, last)] : [] };
+    root.noticeJobs();
+    return root.marksFor([w]);
+  };
+  // The writer may be gone by then (its pid leads to no window): the id is what counts.
+  assert.equal(end({ state: 'done', pids: [30] }).wants, 'ready');
+  const failed = end({ state: 'failed', label: 'Build (exit 2)' });
+  assert.equal(failed.wants, 'wait');
+  assert.ok(failed.lines.includes('Failed · Build (exit 2)'));
+  assert.equal(end(null).wants, '');
+  assert.equal(end({ state: 'failed' }, 't').wants, '');   // it failed in front of you
+});
+
+test('an old result does not colour a later job on the same window', () => {
+  const w = client('0xt', 1, 'com.mitchellh.ghostty', { pid: 20 });
+  const old = { id: 'a', pids: [20], kind: 'progress', state: 'failed', label: 'Old' };
+  const job = { id: 'b', pids: [20], kind: 'progress', fraction: null, state: 'running', label: 'New' };
+  const root = marksModel({ liveClients: [w], apps: { ok: true, live: [], sound: [], jobs: [old, job] } });
+  root.noticeJobs();
+  root.apps = { ok: true, live: [], sound: [], jobs: [old, Object.assign({}, job, { state: 'done' })] };
+  root.noticeJobs();
+  assert.equal(root.marksFor([w]).wants, 'ready');
+});
+
+test('a busy CPU is its own quiet mark, below sound', () => {
+  const b = client('0xb', 1, 'blender', { pid: 8 });
+  const jobs = [{ id: 'busy:8', pids: [8], kind: 'busy', fraction: null, state: 'running', label: 'Busy · 2.0 cores' }];
+  assert.equal(marksModel({ liveClients: [b], apps: { live: [], sound: [], jobs } }).marksFor([b]).doing, 'busy');
+  assert.equal(marksModel({ liveClients: [b], apps: { live: [], sound: [[8]], jobs } }).marksFor([b]).doing, 'sound');
+});
+
+test('a hidden window shows only while it wants you and you are not on it', () => {
+  const root = model();
+  root.hiddenWorkspaces = ['agent'];
+  const at = (address, name) => client(address, name === 'agent' ? -1337 : 1, 'chromium', { workspace: { id: name === 'agent' ? -1337 : 1, name } });
+  root.liveClients = [at('0x1', 'agent'), at('0x2', 'agent'), at('0x3', '1'), at('0x4', 'special:messages')];
+  const shown = () => Array.from(root.hiddenWanting(), c => c.address);
+  assert.deepEqual(shown(), []);
+  root.wantsByWindow = { 1: 'wait', 3: 'wait', 4: 'ready' };
+  assert.deepEqual(shown(), ['0x1']);
+  root.focusedAddress = '1';
+  assert.deepEqual(shown(), []);
+});
+
+test('a custom count shows on its own only while its app is closed, and until it is looked at', () => {
+  const root = marksModel({ currentCounts: { classwork: 3 } });
+  assert.deepEqual(Array.from(root.closedApps()[0].marks.lines), ['3 turned in']);
+  assert.equal(root.closedApps()[0].marks.wants, 'ready');
+  root.countsSeen = { classwork: 3 };
+  assert.equal(root.closedApps().length, 0);
+  const win = client('0x9', 2, 'chrome-classroom.google.com__h-Default', { pid: 5 });
+  const open = marksModel({ currentCounts: { classwork: 3 }, liveClients: [win] });
+  assert.equal(open.closedApps().length, 0);
+  assert.equal(open.marksFor([win]).wants, 'ready');
+});
+
+test('the scratchpad menu moves only real window addresses, to and from the right place', () => {
+  const ran = [];
+  const root = { bar: { run: c => ran.push(c) }, scratchpadName: 'special:scratchpad', activeId: 3 };
+  const context = vm.createContext({ root, Util: { shellQuote: x => `'${x}'` } });
+  for (const name of ['windowDispatch', 'moveWindow']) { vm.runInContext(helper(name), context); root[name] = context[name]; }
+  context.moveWindow('0xab', true);
+  assert.match(ran[0], /address:0xab", workspace = "special:scratchpad", follow = false/);
+  context.moveWindow('0xab', false);
+  assert.match(ran[1], /workspace = "3".*&& hyprctl dispatch .*focus/);
+  context.moveWindow('0xab"; exec', true);
+  assert.equal(ran.length, 2);
+});
+
+test('the right-click menu offers only what applies', () => {
+  const zen = (a, ws, extra = {}) => client(a, ws, 'zen', { pid: 7, title: 'Page ' + a, ...extra });
+  const make = (clients, extra = {}) => {
+    const root = marksModel(Object.assign({ liveClients: clients, activeId: 1, showScratchpad: true,
+      newWindowAction: cls => cls === 'zen' ? {} : null, privateWindowAction: cls => cls === 'zen' ? {} : null, appName: cls => cls, playersOf: () => [] }, extra));
+    const context = vm.createContext({ root });
+    for (const name of ['clearable', 'menuModel']) { vm.runInContext(helper(name), context); root[name] = context[name]; }
+    return root;
+  };
+  const texts = rows => Array.from(rows, r => (r.inner ? '  ' : '') + (r.kind === 'line' ? '-' : r.text));
+  const one = [zen('0x1', 1)];
+  assert.deepEqual(texts(make(one).menuModel(one, false, '')),
+    ['Page 0x1', 'Go to window', 'Put in the scratchpad', '-', 'New window', 'Private window', '-', 'Close', '-', 'Spacepips settings…']);
+  const two = [zen('0x1', 1), zen('0x2', 2)];
+  const root = make(two, { unread: { 2: 1 }, apps: { live: [], jobs: [], counts: {}, sound: [[9, 7]], muted: [] } });
+  assert.deepEqual(texts(root.menuModel(two, false, '0x2')),
+    ['zen', 'Page 0x1', 'Page 0x2', '  Bring here', '  Put in the scratchpad', '  Close', '-', 'New window', 'Private window', 'Clear pips', 'Mute', '-', 'Spacepips settings…']);
+  assert.deepEqual(Array.from(root.streamsOf(two, root.apps.sound)), [9]);
+  const mixed = [zen('0x1', 1), client('0x3', 1, 'blender', { pid: 8, title: 'Scene' })];
+  assert.deepEqual(texts(make(mixed).menuModel(mixed, true, '')), ['Scratchpad · click to bring here', 'Page 0x1', 'Scene', '-', 'Spacepips settings…']);
+  const b = [mixed[1]];
+  assert.deepEqual(texts(make(b, { apps: { live: [], jobs: [], counts: {}, sound: [], muted: [[8]] } }).menuModel(b, true, '')),
+    ['Scene', 'Bring here', 'Show in the scratchpad', '-', 'Unmute', '-', 'Close', '-', 'Spacepips settings…']);
+});
+
+test('Clear pip clears what a look would, and leaves a blocked agent', () => {
+  const herdr = client('0x5', 1, 'org.omarchy.herdr', { pid: 5, title: 'herdr' });
+  const agents = [{ pane: 'a', status: 'done', completion: 3 }, { pane: 'b', status: 'blocked', completion: 1 }];
+  const looked = [];
+  const root = { agentsSeen: { z: 1 }, addressKey: a => a.slice(2), lookedAt: k => looked.push(k), agentsIn: () => agents };
+  const context = vm.createContext({ root });
+  vm.runInContext(helper('clearMarks'), context);
+  context.clearMarks(herdr);
+  assert.deepEqual(looked, ['5']);
+  assert.deepEqual({ ...root.agentsSeen }, { z: 1, a: 3 });
+});
+
+test('web apps and notifications work for every browser', () => {
+  const root = marksModel();
+  for (const cls of ['chrome-app.hey.com__-Default', 'brave-app.hey.com__-Default', 'msedge-app.hey.com__-Profile_1', 'vivaldi-app.hey.com__-Default'])
+    assert.equal(root.webApp(cls), 'app.hey.com', cls);
+  for (const cls of ['google-chrome', 'brave-browser', 'chromium', 'zen', 'chrome-abcdefghijklmnop-Default', '']) assert.equal(root.webApp(cls), '', cls);
+  const yes = [['firefox', 'firefox'], ['mozilla firefox', 'org.mozilla.firefox'], ['zen', 'zen'], ['zen browser', 'app.zen_browser.zen'], ['brave', 'brave-browser'],
+    ['microsoft edge', 'microsoft-edge'], ['google chrome', 'google-chrome'], ['chromium', 'chromium'], ['vivaldi', 'vivaldi-stable'], ['librewolf', 'librewolf']];
+  for (const [name, cls] of yes) assert.ok(root.isBrowser(name, cls), name);
+  assert.ok(!root.isBrowser('chromium', 'google-chrome'));
+  assert.ok(!root.isBrowser('zenity', 'zen'));
+  assert.ok(!root.isBrowser('brave', 'brave-app.hey.com__-Default'));
+  const brave = marksModel({ liveClients: [client('0x1', 1, 'brave-github.com__-Default', { pid: 5 }), client('0x2', 1, 'brave-browser', { pid: 5 })] });
+  assert.equal(brave.notificationWindow({ app: 'Brave', source: 'https://github.com' }), '1');
+  assert.equal(brave.notificationWindow({ app: 'Brave', source: 'https://example.com' }), '2');
+});
+
+test('Claude Code marks the terminal it runs in, once', () => {
+  const agent = (id, extra) => ({ pane: 'claude:' + id, agent: 'claude', status: 'blocked', title: 'Fix the build', completion: 0, ...extra });
+  const kitty = client('0x1', 1, 'kitty', { pid: 10, title: 'zsh' });
+  const apps = agents => ({ live: [], sound: [], jobs: [], counts: {}, agents });
+  let root = marksModel({ liveClients: [kitty], apps: apps([agent('a', { pids: [12, 11, 10] })]) });
+  const m = root.marksFor([kitty]);
+  assert.equal(m.wants, 'wait');
+  assert.deepEqual({ ...m.target }, { kind: 'window', address: '0x1' });
+  // Two windows of one process: the one titled after the session.
+  const g1 = client('0x2', 1, 'com.mitchellh.ghostty', { pid: 20, title: '✳ Fix the build' });
+  const g2 = client('0x3', 1, 'com.mitchellh.ghostty', { pid: 20, title: 'zsh' });
+  root = marksModel({ liveClients: [g1, g2], apps: apps([agent('b', { pids: [22, 20], status: 'working' })]) });
+  assert.equal(root.marksFor([g1]).doing, 'work');
+  assert.equal(root.marksFor([g2]).doing, '');
+  // Inside herdr, herdr's own list has it.
+  const h = client('0x4', 1, 'org.omarchy.herdr', { pid: 40 });
+  root = marksModel({ liveClients: [h], herdr: { ok: true, hosts: [40], servers: [99], workspaces: {}, agents: [] }, apps: apps([agent('c', { pids: [100, 99] })]) });
+  assert.equal(root.marksFor([h]).wants, '');
+});
+
+test('a finished session is seen when its window shows it', () => {
+  const win = client('0x1', 1, 'foot', { pid: 10, title: '✳ Something else' });
+  const root = marksModel({ liveClients: [win], focusedAddress: '1', apps: { live: [], sound: [], jobs: [], counts: {},
+    agents: [{ pane: 'claude:a', pids: [11, 10], agent: 'claude', status: 'done', title: 'Fix the build', completion: 1 }] } });
+  const context = vm.createContext({ root });
+  vm.runInContext(helper('markAgentsSeen'), context);
+  assert.equal(root.marksFor([win]).wants, 'ready');
+  context.markAgentsSeen();
+  assert.equal(root.marksFor([win]).wants, 'ready');   // another tab is in front
+  win.title = '✳ Fix the build';
+  context.markAgentsSeen();
+  assert.equal(root.marksFor([win]).wants, '');
+});
+
+test('hidden workspaces: by name, or with a command', () => {
+  const root = model();
+  root.hiddenWorkspaces = ['notes', { name: 'agent', show: 'bring-up' }];
+  assert.equal(root.hiddenEntry({ workspace: { name: 'agent' } }).show, 'bring-up');
+  assert.equal(root.hiddenEntry({ workspace: { name: 'notes' } }), 'notes');
+  assert.equal(root.hiddenEntry({ workspace: { name: '1' } }), null);
+});
+
+test('the settings card and the widget agree with the manifest', () => {
+  const read = f => readFileSync(join(__dirname, '..', f), 'utf8');
+  const schema = JSON.parse(read('manifest.json')).barWidget.schema;
+  const card = read('SettingsCard.qml');
+  for (const option of schema) {
+    const used = source.match(new RegExp(`root\\.setting\\("${option.key}", ([^)]*)\\)`));
+    assert.ok(used, option.key + ' is not read by the widget');
+    assert.equal(used[1], JSON.stringify(option.defaultValue), option.key);
+    if (option.type !== 'string') assert.ok(card.includes(`key: "${option.key}"`), option.key + ' is not on the card');
+  }
+  for (const [, key] of card.matchAll(/(?:key|when): "(\w+)"/g)) assert.ok(schema.some(o => o.key === key), key);
+});
+
+test('a changed setting leaves the others alone', () => {
+  let saved;
+  const root = { settings: { id: 'x', customCounts: [1], showEmpty: false }, moduleName: 'x',
+    bar: { shell: { updateEntryInline: (name, entry) => { saved = [name, entry]; } } } };
+  const context = vm.createContext({ root });
+  vm.runInContext(helper('saveSettings'), context);
+  context.saveSettings({ showEmpty: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), ['x', { id: 'x', customCounts: [1], showEmpty: true }]);
+});
+
+test('the icon list has each open app once, by name', () => {
+  const root = { liveClients: [client('0x1', 1, 'zen'), client('0x2', 2, 'zen'), client('0x3', 1, 'blender'), client('0x4', 1, '')],
+    appName: cls => cls === 'zen' ? 'Zen' : cls, drawnIcon: cls => cls === 'zen' ? 'svg:/z' : '' };
+  const context = vm.createContext({ root });
+  vm.runInContext(helper('openApps'), context);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.openApps())), [{ cls: 'blender', name: 'blender', drawn: false }, { cls: 'zen', name: 'Zen', drawn: true }]);
 });

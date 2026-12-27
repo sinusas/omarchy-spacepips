@@ -1,67 +1,189 @@
-AI Generated, didn't even look at the code, but does the job.
-I actually created this manually for waybar in the past... ain't doing that again ;)
+# Spacepips
 
-# Decent Workspaces
+Your workspaces in the Omarchy bar, with small pips on the app icons that say what is
+working, what is finished, and what is waiting for you.
 
-![Three bars stacked: the default showing only workspaces 1, 3, 4, 5 and 8 with app icons plus a scratchpad pill; the same bar with showEmpty filling in every number to 10; and again with maxIcons collapsing extra windows into +N](preview.png)
+![Workspaces with app icons and pips: an agent works, then needs you, then is finished](preview.gif)
 
-A bar widget for Omarchy Quattro that shows workspaces the way you actually use
-them:
+Spacepips is built on [Decent Workspaces](https://github.com/TheTrueFerret/omarchy-decent-workspaces)
+by TheTrueFerret. If you want the workspace list without the pips and menus, use that one.
 
-- **Only workspaces in use.** Empty workspaces are hidden, except the one you
-  are on, so the bar never goes blank underneath you.
-- **Only this monitor's workspaces.** Each bar filters to its own monitor and
-  highlights *that monitor's* active workspace, softer where keyboard focus
-  isn't, so you can tell at a glance where you are.
-- **App icons beside the number.** Every open window contributes a Nerd Font
-  glyph.
-- **The scratchpad, when it holds something.** Windows stashed with
-  `SUPER + ALT + S` get their own pill instead of vanishing until you toggle
-  the stash open.
+## What the pips mean
 
-Click a workspace to focus it.
+A pip is a small mark on an app's icon: a dot, an arc or a ring.
+
+| Pip | Where | Means |
+| --- | --- | --- |
+| **Amber** dot | bottom right | Needs you: an agent waits for an answer, a job failed, an app asks for attention |
+| **Green** dot | bottom right | Finished, or unread, and you have not looked yet |
+| Faint ring | bottom right | Unsaved changes |
+| **Blue** arc or pie | top right | Working; the pie fills when the progress is known |
+| **Red** | top right | Recording: microphone, camera, screen or computer audio |
+| Bars | top right | Playing sound |
+| Gray arc | top right | Busy (a guess, from processor use) |
+
+Top right is what an app is doing, bottom right is what it wants from you. Hover an icon to read
+what its pips are about; click it to go to the most important one. Looking at a window clears its
+green pip. The colors come from your theme.
+
+Windows of one app share an icon with a count (`×3`), but a window that needs you or has finished
+gets its own, so you can see that it is one of the three.
+
+## What it notices
+
+- **Coding agents.** Claude Code in any terminal, inside tmux too, and every agent that
+  [herdr](https://github.com/herdrdev/herdr) knows. Other agents get a pip when they ring the terminal bell or send
+  a desktop notification.
+- **Downloads** in Firefox, Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Zen and their relatives.
+- **Unread notifications**, on the web app, browser or terminal they came from.
+- **Sound, microphone, camera and screen sharing**, through PipeWire.
+- **Progress** from apps that show it on a dock (darktable, for example), and from
+  [your own scripts](#progress-from-your-scripts).
+- **Unread counts** from HEY, GitHub, Fizzy or [any command](#counts-from-any-command).
+
+It works out which window a program belongs to by climbing its parent processes, so it needs no
+settings for your browser or terminal. One limit: when one program has several windows, it can only
+tell them apart by their titles, so a notification may land on the wrong one. zellij sessions are not
+followed.
+
+## The right-click menu
+
+Right-click an app icon to go to one of its windows, bring it here, put it in the scratchpad, open
+another (or a private one), clear its pips, pause or mute it, or close it. Only what applies is
+listed. Right-click the `S` pill for the same menu for the scratchpad's windows.
+
+## Your own icons
+
+**Draw an app's icon…** in [the settings](#settings) lists your open apps. Pick one, and your coding
+agent (the one Omarchy uses) draws an icon for it. It opens in a terminal, so you can tell it what to
+change. The bar shows the icon as soon as it is saved, in your theme's color. **Use standard** goes back.
+
+You can also put a file there yourself: `~/.config/spacepips/icons/<window class>.svg`, in lower
+case. Only its shape counts. To see the classes of your open windows:
+
+```bash
+hyprctl clients -j | jq -r '.[] | "\(.class)\t\(.title)"'
+```
+
+For rules that match many windows, write `~/.config/spacepips/icons.json`. The first match wins, and
+these come before the built-in ones. `match` is a regular expression for the window class (for
+browsers and terminals, the title as well); `icon` is a Nerd Font character, or `svg` a file in the
+`icons` folder:
+
+```json
+{
+  "rules": [
+    { "match": "^blender$", "icon": "󰂫" },
+    { "match": "^maya", "svg": "maya.svg" }
+  ]
+}
+```
+
+App names and logos belong to their owners. Spacepips itself only uses the icons in Nerd Fonts.
+
+## Requirements
+
+- Omarchy with shell plugin support, and its default Nerd Font.
+- `python3` and `pw-dump` (PipeWire), which Omarchy has.
+- Only if you turn those counts on: `gh` for GitHub, `fizzy` for Fizzy.
 
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/TheTrueFerret/omarchy-decent-workspaces.git --enable
-omarchy bar put io.github.thetrueferret.decent-workspaces --section left --index 1
-```
-
-You probably want to drop the stock widget at the same time, since two workspace
-indicators side by side is rarely what you want:
-
-```bash
+omarchy plugin add https://github.com/sinusas/spacepips.git --enable
+omarchy bar put io.github.sinusas.spacepips --section left --index 1
 omarchy plugin disable omarchy.workspaces
 ```
 
+The last line takes the standard workspace list off the bar, so you don't have two.
+
+## Remove
+
+```bash
+omarchy plugin remove io.github.sinusas.spacepips
+omarchy plugin enable omarchy.workspaces
+```
+
+Your icons stay in `~/.config/spacepips`; delete that folder if you don't want them.
+
+## What it reads and runs
+
+Everything stays on your computer, except the counts you turn on yourself.
+
+- Two small Python programs run while the bar does. They read the process list, PipeWire, the names
+  of unfinished files in your download folder, and Omarchy's notifications.
+- For Claude Code they read `~/.claude/sessions` and the title of each open session from its
+  transcript. Nothing is sent anywhere. Turn it off with `claudeStatus`.
+- "Draw an app's icon…" starts your agent with a fixed text that names the app and its window class, never
+  a window's title. The whole text is in [`draw-icon.py`](draw-icon.py).
+- It writes only to `~/.config/spacepips`, `~/.cache/spacepips` and `~/.local/state/spacepips`.
+
 ## Settings
 
-Set these on the widget's entry in `~/.config/omarchy/shell.json`, or with
-`omarchy bar set io.github.thetrueferret.decent-workspaces <key> <value> --json`:
+Right-click a workspace number, or choose **Spacepips settings…** in an icon's right-click menu. A
+change applies right away. To open the card from a key binding:
+
+```bash
+omarchy-shell spacepips settings
+```
+
+<img src="docs/settings.png" width="380" alt="The settings card">
+
+Everything on the card, and a few things that need typing, can also be set on the widget's entry in
+`~/.config/omarchy/shell.json`, or with `omarchy bar set io.github.sinusas.spacepips <key> <value> --json`:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `perMonitor` | `true` | Show only workspaces belonging to this bar's monitor. Set `false` to show all of them on every bar. |
-| `showEmpty` | `false` | Keep every workspace number on the bar up to `maxWorkspaceId`, occupied or not. Set `true` for stock-like behaviour. |
-| `showIcons` | `true` | Draw an app icon per open window. |
-| `maxIcons` | `0` | Cap icons per workspace, collapsing the rest to `+N`. `0` means no cap. |
-| `groupIcons` | `false` | Show each icon once with a `×N` count, e.g. three terminals as `󰆍 ×3`. With `maxIcons` set, the cap applies to these groups. |
-| `maxWorkspaceId` | `10` | How far `showEmpty` fills in numbers. A workspace with windows on it always shows, whatever its id. |
-| `localWorkspaceNumbers` | `false` | Label each monitor's bank from 1 instead of using the global Hyprland id. |
-| `workspacesPerMonitor` | `10` | Size of a bank when local numbering is on. |
-| `omarchyMonitorBlocks` | `false` | Follow Omarchy's per-monitor workspace blocks instead of plain global ids. See below. |
-| `showScratchpad` | `true` | Show a pill for the scratchpad while it holds windows. |
-| `scratchpadName` | `special:scratchpad` | Which special workspace that pill tracks. |
-| `scratchpadLabel` | `S` | Text on the scratchpad pill. Set `""` for icons only. |
+| `groupIcons` | `true` | Show each app once, with a count. |
+| `maxIcons` | `0` | Most icons per workspace; the rest become `+N`. `0` shows them all. |
+| `showIcons` | `true` | App icons beside the number. |
+| `perMonitor` | `true` | Only the workspaces of the monitor the bar is on. |
+| `showEmpty` | `false` | Keep every number up to `maxWorkspaceId` on the bar, used or not. |
+| `maxWorkspaceId` | `10` | How far `showEmpty` goes. A workspace with windows always shows. |
+| `showScratchpad` | `true` | A pill for the scratchpad while it holds windows. |
+| `scratchpadName`, `scratchpadLabel` | `special:scratchpad`, `S` | Which special workspace that is, and its text (`""` for icons only). |
+| `appStatus` | `true` | Pips for everything except agents. |
+| `claudeStatus`, `herdrStatus` | `true` | Pips for Claude Code, and for the agents in herdr. |
+| `busyStatus`, `busyIgnore` | `true`, browsers and terminals | The gray arc, and the window classes (a regular expression) it leaves alone. |
+| `unsavedStatus` | `true` | The ring for unsaved changes. |
+| `countApps` | `["hey"]` | Unread counts to show: `hey` (needs a HEY plugin), `github`, `fizzy`. |
+| `customCounts` | `[]` | [Counts from any command](#counts-from-any-command). |
+| `hiddenWorkspaces` | `[]` | Workspaces that stay off the bar until a window there wants you: a name, or `{"name": "agent", "show": "command that brings it up"}`. |
+| `jobsFolder` | `~/.cache/spacepips/jobs` | Where [scripts](#progress-from-your-scripts) leave their progress. |
+| `localWorkspaceNumbers`, `workspacesPerMonitor`, `omarchyMonitorBlocks` | `false`, `10`, `false` | Numbering with several monitors, below. |
+
+### Progress from your scripts
+
+`job.py` in the plugin folder shows a job on the window it runs in:
 
 ```bash
-omarchy bar set io.github.thetrueferret.decent-workspaces maxIcons 4 --json
-omarchy bar set io.github.thetrueferret.decent-workspaces showEmpty true --json
+alias pip-run='python3 ~/.config/omarchy/plugins/io.github.sinusas.spacepips/job.py run'
+pip-run "Build" -- make
 ```
 
-Defaults match the behaviour above, so an existing install keeps working
-untouched — every addition is off until you turn it on.
+Blue while it runs, green when it is done, amber if it failed. `job.py --help` lists the rest, such as
+`set render 0.4 "Frame 40/100"` for a real percentage. A program can also write the file itself; the
+format is at the top of [`app-status.py`](app-status.py).
+
+### Counts from any command
+
+A green pip when a command's number is above zero and you have not looked at that app since:
+
+```json
+"customCounts": [{
+  "name": "tickets",
+  "window": "^chrome-tickets\\.example\\.com_",
+  "command": ["my-tickets", "--since", "{since}"],
+  "minutes": 10,
+  "text": "new tickets",
+  "launch": "tickets"
+}]
+```
+
+`window` is a regular expression for the window class. The command prints a number, or JSON with a
+`count`; `{since}` becomes the time you last looked, in UTC. With `launch` (a desktop entry's name) the
+app's icon also shows up on its own while something is new and the app is closed; a click opens it.
+`launchClass` picks that icon, by window class.
 
 ### Keeping every workspace on the bar
 
@@ -87,8 +209,8 @@ of the monitor they sit on. The default handles that too: the pills simply read
 each bar with its own monitor's block and every bar counts from 1, turn on:
 
 ```bash
-omarchy bar set io.github.thetrueferret.decent-workspaces omarchyMonitorBlocks true --json
-omarchy bar set io.github.thetrueferret.decent-workspaces localWorkspaceNumbers true --json
+omarchy bar set io.github.sinusas.spacepips omarchyMonitorBlocks true --json
+omarchy bar set io.github.sinusas.spacepips localWorkspaceNumbers true --json
 ```
 
 To keep global workspaces when Omarchy renumbers them, switch the renumbering
@@ -105,72 +227,33 @@ Hyprland workspace ids are global. If your setup pins fixed banks such as
 `1-10`, `11-20` and `21-30`, the widget can show every bank as `1-10`:
 
 ```bash
-omarchy bar set io.github.thetrueferret.decent-workspaces localWorkspaceNumbers true --json
-omarchy bar set io.github.thetrueferret.decent-workspaces workspacesPerMonitor 10 --json
-omarchy bar set io.github.thetrueferret.decent-workspaces maxWorkspaceId 20 --json
+omarchy bar set io.github.sinusas.spacepips localWorkspaceNumbers true --json
+omarchy bar set io.github.sinusas.spacepips workspacesPerMonitor 10 --json
+omarchy bar set io.github.sinusas.spacepips maxWorkspaceId 20 --json
 ```
 
 Labels only — pinning the banks stays your Hyprland config's job.
 
-### The scratchpad
-
-`SUPER + ALT + S` stashes a window in `special:scratchpad`, `SUPER + S` brings it
-back. The pill appears while the stash holds windows, shows an icon per stashed
-window, lights up on the monitor currently displaying it, and toggles the stash
-on click. It shows on every bar, because the scratchpad is one global stash
-rather than something a monitor owns.
-
-## Adding an app icon
-
-Icons live in `IconRules.js` as an ordered list of `{ pattern, icon }`. The
-pattern is a case-insensitive regex tested against the window title first and
-the window class second, and the **first match wins** — so title-specific rules
-have to sit above generic class rules, or an Amazon tab in Firefox would render
-the Firefox icon.
-
-To find the class of a window you want to add:
-
-```bash
-hyprctl clients -j | jq -r '.[] | "\(.class)\t\(.title)"'
-```
-
-## Uninstall
-
-```bash
-omarchy plugin remove io.github.thetrueferret.decent-workspaces
-```
-
 ## Development
 
-Run the client-model regression tests with Node.js (no QML runtime required):
-
 ```bash
-node --test tests/clients.test.cjs
-```
-
-Editing a bar widget needs a shell restart — the "local plugin changed,
-reloading" hot reload does not rebuild bar surfaces:
-
-```bash
-omarchy plugin validate ~/.config/omarchy/plugins/io.github.thetrueferret.decent-workspaces
-qmllint -I ~/.local/share/omarchy/shell Workspaces.qml
-omarchy-restart-shell
-qs log -i "$(qs list --all | awk '/^Instance/ {print substr($2, 1, length($2)-1); exit}')"
+node --test tests/*.test.cjs          # the widget's logic
+python3 -m unittest discover tests    # the helpers
+omarchy plugin validate .
+omarchy-restart-shell                 # the bar only picks up changes after a restart
 ```
 
 ## Credits
 
-The icon map is adapted from the `saif.workspaces` plugin by Saif Omar (MIT).
-
-`showEmpty` was fixed by [@roddutra](https://github.com/roddutra) (#2), local
-workspace numbering added by [@jorgeccastro](https://github.com/jorgeccastro)
-(#3), the scratchpad pill suggested by
-[@sirfrank0](https://github.com/sirfrank0) (#4), and icon grouping added by
-[@batuhanmeral](https://github.com/batuhanmeral) (#9).
-
-Stale workspace icons were fixed by
-[@sametgultekin](https://github.com/sametgultekin) (#10).
+By Kevin Sinusas, with Claude as co-author. The workspace list is
+[Decent Workspaces](https://github.com/TheTrueFerret/omarchy-decent-workspaces) by TheTrueFerret, with
+work by [@roddutra](https://github.com/roddutra) (`showEmpty`),
+[@jorgeccastro](https://github.com/jorgeccastro) (numbers per monitor),
+[@sirfrank0](https://github.com/sirfrank0) (the scratchpad pill),
+[@batuhanmeral](https://github.com/batuhanmeral) (icon grouping) and
+[@sametgultekin](https://github.com/sametgultekin) (icons that stay current). The icon list is adapted
+from the `saif.workspaces` plugin by Saif Omar.
 
 ## License
 
-MIT
+[MIT](LICENSE)

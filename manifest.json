@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "id": "io.github.thetrueferret.decent-workspaces",
-  "name": "Decent Workspaces",
-  "version": "1.2.0",
-  "author": "TheTrueFerret",
+  "id": "io.github.sinusas.spacepips",
+  "name": "Spacepips",
+  "version": "1.0.0",
+  "author": "Kevin Sinusas, from Decent Workspaces by TheTrueFerret",
   "license": "MIT",
-  "description": "Per-monitor workspace indicators: shows only workspaces with windows, with an app icon beside each workspace number",
+  "description": "Your workspaces in the Omarchy bar, with small pips on the app icons for what is working, finished or waiting for you: coding agents, downloads, renders, unread messages, a live microphone.",
   "kinds": [
     "bar-widget"
   ],
@@ -13,10 +13,127 @@
     "barWidget": "Workspaces.qml"
   },
   "barWidget": {
-    "displayName": "Decent Workspaces",
-    "description": "Only the workspaces in use, on the monitor they belong to, with app icons",
+    "displayName": "Spacepips",
+    "description": "Workspaces with app icons, and pips for what is working, finished or waiting for you.",
     "category": "Compositor",
+    "aliases": [
+      "workspaces",
+      "pips",
+      "status dots",
+      "agents",
+      "scratchpad"
+    ],
     "allowMultiple": false,
-    "defaultSection": "left"
+    "defaultSection": "left",
+    "schema": [
+      {
+        "key": "groupIcons",
+        "type": "boolean",
+        "label": "Show each app once, with a count",
+        "defaultValue": true
+      },
+      {
+        "key": "maxIcons",
+        "type": "integer",
+        "label": "Most icons per workspace",
+        "min": 0,
+        "max": 20,
+        "defaultValue": 0,
+        "description": "The rest become +N. 0 shows them all."
+      },
+      {
+        "key": "showIcons",
+        "type": "boolean",
+        "label": "App icons",
+        "defaultValue": true
+      },
+      {
+        "key": "perMonitor",
+        "type": "boolean",
+        "label": "Only this monitor's workspaces",
+        "defaultValue": true
+      },
+      {
+        "key": "showEmpty",
+        "type": "boolean",
+        "label": "Show empty workspaces too",
+        "defaultValue": false
+      },
+      {
+        "key": "maxWorkspaceId",
+        "type": "integer",
+        "label": "Empty workspaces up to",
+        "min": 1,
+        "max": 100,
+        "defaultValue": 10
+      },
+      {
+        "key": "showScratchpad",
+        "type": "boolean",
+        "label": "Scratchpad pill",
+        "defaultValue": true,
+        "description": "Shown only while the scratchpad holds windows."
+      },
+      {
+        "key": "scratchpadLabel",
+        "type": "string",
+        "label": "Scratchpad label",
+        "defaultValue": "S"
+      },
+      {
+        "key": "appStatus",
+        "type": "boolean",
+        "label": "Pips for apps",
+        "defaultValue": true,
+        "description": "Unread, downloads, progress, sound, microphone, camera and screen in use."
+      },
+      {
+        "key": "claudeStatus",
+        "type": "boolean",
+        "label": "Pips for Claude Code",
+        "defaultValue": true,
+        "description": "In any terminal, tmux included."
+      },
+      {
+        "key": "herdrStatus",
+        "type": "boolean",
+        "label": "Pips for agents in herdr",
+        "defaultValue": true
+      },
+      {
+        "key": "busyStatus",
+        "type": "boolean",
+        "label": "Gray arc for a busy app",
+        "defaultValue": true,
+        "description": "A guess: the app keeps most of a processor core busy for 10 seconds."
+      },
+      {
+        "key": "unsavedStatus",
+        "type": "boolean",
+        "label": "Ring for unsaved changes",
+        "defaultValue": true,
+        "description": "Read from the window's title."
+      },
+      {
+        "key": "localWorkspaceNumbers",
+        "type": "boolean",
+        "label": "Number each monitor from 1",
+        "defaultValue": false
+      },
+      {
+        "key": "workspacesPerMonitor",
+        "type": "integer",
+        "label": "Workspaces per monitor",
+        "min": 1,
+        "max": 100,
+        "defaultValue": 10
+      },
+      {
+        "key": "omarchyMonitorBlocks",
+        "type": "boolean",
+        "label": "Follow Omarchy's per-monitor blocks",
+        "defaultValue": false
+      }
+    ]
   }
 }

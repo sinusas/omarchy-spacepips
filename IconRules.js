@@ -9,6 +9,55 @@
 //
 // Icon map adapted from the `saif.workspaces` plugin by Saif Omar (MIT).
 var rules = [
+  // Desktop apps first: anchored, so they match the window class only and not a browser tab that
+  // happens to mention the name. Web apps next: resolve() gives every browser's app windows the
+  // class Chrome would (chrome-<site>__<path>-Default). Kept above the generic title rules and
+  // the browser rules, which would win otherwise.
+  { pattern: "^aether$", icon: "\u{F03D8}" }, // Aether (palette)
+  { pattern: "^audacity$", icon: "\u{F147D}" }, // Audacity (waveform)
+  { pattern: "^krita$", icon: "\u{F33D}" }, // Krita
+  { pattern: "^org\\.inkscape\\.inkscape$|^inkscape$", icon: "\u{F33B}" }, // Inkscape
+  { pattern: "^gimp", icon: "\u{F338}" }, // GIMP and PhotoGIMP
+  { pattern: "^blender$", icon: "\u{F00AB}" }, // Blender
+  { pattern: "^org\\.godotengine\\.godot$|^godot", icon: "\u{E65F}" }, // Godot
+  { pattern: "^obsidian$|^md\\.obsidian", icon: "\u{E6BB}" }, // Obsidian
+  { pattern: "^resolve$", icon: "\u{F0FCE}" }, // DaVinci Resolve (clapperboard)
+  { pattern: "^rocks\\.koreader|^koreader$", icon: "\u{F05DA}" }, // KOReader (open book)
+  { pattern: "^dragonframe|^com\\.dzed\\.dragonframe", icon: "\u{F0A1C}" }, // Dragonframe (film camera)
+  { pattern: "^snapmaker-luban$", icon: "\u{F042B}" }, // Snapmaker Luban (3D printer)
+  { pattern: "^maya", icon: "\u{F01A7}" }, // Autodesk Maya (cube)
+  { pattern: "^org\\.omarchy\\.agent$", icon: "󰊠" }, // omarchy agent: a Ghostty window with its own class
+  { pattern: "^org\\.omarchy\\.herdr$", icon: "\u{F0CC6}" }, // herdr (sheep)
+  // No published logo for these: nearest Nerd Font glyph.
+  { pattern: "^blackmagic raw", icon: "󰿎" }, // Blackmagic RAW Player / Speed Test
+  { pattern: "^reaper$", icon: "󱑽" }, // REAPER
+  { pattern: "^darktable$|^org\\.darktable", icon: "󰄄" }, // darktable
+  { pattern: "^fr\\.handbrake|^ghb$|^handbrake", icon: "󱁆" }, // HandBrake (its logo is a pineapple)
+  { pattern: "^calibre", icon: "󱉟" }, // calibre
+  { pattern: "^pureref$", icon: "󰋹" }, // PureRef
+  { pattern: "^org\\.qutebrowser|^qutebrowser$", icon: "󰖟" }, // qutebrowser (Ink Browser)
+  { pattern: "^com\\.github\\.xournalpp|^xournalpp$", icon: "󰽉" }, // Xournal++
+  { pattern: "^imv$", icon: "󰋩" }, // imv
+  { pattern: "^typora$", icon: "󰍔" }, // Typora
+  { pattern: "^io\\.github\\.lgse\\.strata", icon: "󰝰" }, // Strata (the folder Nautilus has; else the GitHub rule below takes it)
+  { pattern: "1password", icon: "󰢁" }, // 1Password (same glyph as its bar icon)
+  { pattern: "chrome-www\\.nytimes\\.com", icon: "\u{F0395}" }, // NYTimes (newspaper)
+  { pattern: "chrome-docs\\.google\\.com__document", icon: "\u{F0219}" }, // Google Docs
+  { pattern: "chrome-docs\\.google\\.com__spreadsheets", icon: "\u{F09F7}" }, // Google Sheets
+  { pattern: "chrome-docs\\.google\\.com__presentation", icon: "\u{F0227}" }, // Google Slides
+  { pattern: "chrome-drive\\.google\\.com", icon: "󰊶" }, // Google Drive
+  { pattern: "chrome-maps\\.google\\.com|chrome-www\\.google\\.com__maps", icon: "󰗵" }, // Google Maps
+  { pattern: "chrome-photos\\.google\\.com", icon: "\u{F02F9}" }, // Google Photos
+  { pattern: "chrome-contacts\\.google\\.com", icon: "󰛋" }, // Google Contacts
+  { pattern: "chrome-app\\.hey\\.com", icon: "\u{F01EE}" }, // HEY (envelope)
+  { pattern: "^org\\.omarchy\\.hey$", icon: "\u{F01EE}" }, // HEY TUI (envelope)
+  { pattern: "chrome-app\\.fizzy\\.do", icon: "󰗣" }, // Fizzy
+  { pattern: "chrome-gemini\\.google\\.com", icon: "\u{F0AE2}" }, // Gemini (four-point star)
+  { pattern: "chrome-classroom\\.google\\.com", icon: "\u{F02C0}" }, // Google Classroom (nf-md-google_classroom)
+  { pattern: "chrome-editor\\.rive\\.app", icon: "\u{F0559}" }, // Rive (curve)
+  { pattern: "chrome-login\\.tailscale\\.com", icon: "\u{F0582}" }, // Tailscale (VPN)
+  { pattern: "chrome-(www\\.)?youtube\\.com", icon: "󰗃" }, // YouTube
+
   { pattern: "windows",                                                       icon: "" },
   { pattern: "ai.opencode.desktop|opencode",                                  icon: "" },
   { pattern: "org.jellyfin.JellyfinDesktop|jellyfin",                         icon: "󰼁" },
@@ -30,8 +79,8 @@ var rules = [
   { pattern: ".*qwen.*",                                                      icon: "󰭹" },
   { pattern: ".*Monkeytype.*",                                                icon: "󰌌" },
   { pattern: ".*Picture-in-Picture.*",                                        icon: "󰐹" },
-  { pattern: "brave-x.com.*",                                                 icon: "󰕄" },
-  { pattern: "brave-mail.proton.me.*",                                        icon: "󰊫" },
+  { pattern: "chrome-(x|twitter)\\.com",                                                 icon: "󰕄" },
+  { pattern: "chrome-mail\\.proton\\.me",                                        icon: "󰊫" },
   { pattern: "twitter-x",                                                     icon: "󰕄" },
 
   // Browsers
@@ -41,6 +90,7 @@ var rules = [
   { pattern: "microsoft-edge",                                                icon: "󰇩" },
   { pattern: "brave-browser|Brave-browser|Brave|brave",                       icon: "" },
   { pattern: "tor browser",                                                   icon: "󰖂" },
+  { pattern: "vivaldi",                                                       icon: "\u{F059F}" },
   { pattern: "Chromium|Thorium|[Cc]hrome",                                    icon: "󰊯" },
 
   // Chat & mail
@@ -56,7 +106,7 @@ var rules = [
   { pattern: "Zoom",                                                          icon: "󰕧" },
 
   // Terminals & editors
-  { pattern: ".*n?vim.*",                                                     icon: "" },
+  { pattern: ".*n?vim.*",                                                     icon: "\u{F36F}" }, // Neovim (nf-linux-neovim; upstream left it empty)
   { pattern: "konsole",                                                       icon: "󰆍" },
   { pattern: "foot",                                                          icon: "󰆍" },
   { pattern: "kitty",                                                         icon: "󰆍" },
@@ -117,13 +167,34 @@ var rules = [
 
 var fallback = "󰘔"
 
+// Windows whose title is matched before their class (see resolve).
+var hostClass = /^(zen|zen-.*|firefox|org\.mozilla\.firefox|librewolf|floorp|waterfox|chromium|google-chrome.*|brave-browser.*|microsoft-edge.*|vivaldi.*|opera.*|helium.*|thorium.*|com\.mitchellh\.ghostty|foot|footclient|kitty|alacritty|org\.kde\.konsole|konsole|org\.wezfurlong\.wezterm|org\.gnome\.(ptyxis|terminal|console)|com\.system76\.cosmicterm|xterm)$/i
+
 // Rules are compiled once per QML engine rather than per render. `.pragma
 // library` means one shared copy across all three bar instances.
 var compiled = null
 
+// The user's rules (icons.json): [{match: regex, icon: "glyph"} or {match, svg: "file.svg"}],
+// looked at before the ones above. An SVG is named by path, or by file in `folder`.
+var custom = []
+function setCustom(list, folder) {
+  custom = []
+  for (var i = 0; i < (Array.isArray(list) ? list.length : 0); i++) {
+    var rule = list[i] || {}
+    var svg = String(rule.svg || "")
+    var icon = svg ? "svg:" + (svg.charAt(0) === "/" ? svg : folder + svg) : String(rule.icon || "").replace(/[<>&]/g, "").slice(0, 8)
+    if (!rule.match || !icon) continue
+    try { custom.push({ re: new RegExp(rule.match, "i"), icon: icon }) }
+    catch (e) { console.warn("Spacepips: icons.json:", rule.match, e) }
+  }
+  compiled = null
+  cache = {}
+  cacheCount = 0
+}
+
 function patterns() {
   if (compiled) return compiled
-  compiled = []
+  compiled = custom.slice()
   for (var i = 0; i < rules.length; i++) {
     compiled.push({ re: new RegExp(rules[i].pattern, "i"), icon: rules[i].icon })
   }
@@ -137,16 +208,31 @@ var cacheCount = 0
 var cacheLimit = 500
 
 function resolve(cls, title) {
+  cls = cls.replace(/^(brave|msedge|vivaldi|opera|helium|thorium|chromium)-(?=[a-z0-9.-]+\.[a-z0-9]+(_|$))/, "chrome-")
   var key = cls + "" + title
   var hit = cache[key]
   if (hit !== undefined) return hit
 
   var set = patterns()
   var icon = fallback
-  for (var i = 0; i < set.length; i++) {
-    if (set[i].re.test(title) || set[i].re.test(cls)) {
-      icon = set[i].icon
-      break
+  var i
+  if (hostClass.test(cls)) {
+    // Browsers and terminals: the title says what is inside (a site, nvim).
+    for (i = 0; i < set.length; i++) {
+      if (set[i].re.test(title) || set[i].re.test(cls)) {
+        icon = set[i].icon
+        break
+      }
+    }
+  } else {
+    // Any other app: its class wins, so a file name in the title
+    // ("CLAUDE.md - … - Visual Studio Code") cannot take the icon.
+    var found = false
+    for (i = 0; i < set.length && !found; i++) {
+      if (set[i].re.test(cls)) { icon = set[i].icon; found = true }
+    }
+    for (i = 0; i < set.length && !found; i++) {
+      if (set[i].re.test(title)) { icon = set[i].icon; found = true }
     }
   }
 
