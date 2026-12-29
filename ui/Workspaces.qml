@@ -756,7 +756,12 @@ BarWidget {
     menuAnchor.width = item.width
     menuAnchor.height = item.height
   }
-  // Whether the open menu is about any of these: its icon is shaded, so you can see which one it was.
+  // Whether the accent can be told from the text by its color or its brightness.
+  readonly property bool accentStandsOut: {
+    var a = Commons.Color.accent, b = root.fgColor
+    return Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b) > 0.35
+  }
+  // Whether the open menu is about any of these: its icon is marked, so you can see which one it was.
   function menuIsFor(clients) {
     return windowMenu.open && (clients || []).some(function(c) {
       return c && root.menuClients.some(function(m) { return m.address === c.address })
@@ -1929,9 +1934,14 @@ BarWidget {
     readonly property string svg: String(iconCell.part.text).indexOf("svg:") === 0
       ? String(iconCell.part.text).slice(4).replace(/\?\d+$/, "") : ""
 
-    // The icon whose menu is open.
+    // The icon whose menu is open: in the accent color, like the menu's border. In a theme whose
+    // accent looks like its text, a shade behind the icon instead.
+    readonly property bool chosen: !iconCell.part.rest && root.menuIsFor(iconCell.part.clients)
+    readonly property color tint: iconCell.chosen && root.accentStandsOut ? Commons.Color.accent : iconCell.ink
+    readonly property real strength: iconCell.chosen ? 1 : iconCell.dim
+
     Rectangle {
-      visible: !iconCell.part.rest && root.menuIsFor(iconCell.part.clients)
+      visible: iconCell.chosen && !root.accentStandsOut
       anchors.fill: parent
       anchors.leftMargin: -Style.spaceReal(4)
       anchors.rightMargin: anchors.leftMargin
@@ -1944,9 +1954,9 @@ BarWidget {
     Text {
       id: glyph
       visible: iconCell.svg === ""
-      opacity: iconCell.dim
+      opacity: iconCell.strength
       text: iconCell.svg !== "" ? IconRules.fallback : root.withLogoFont(iconCell.part.text)
-      color: iconCell.ink
+      color: iconCell.tint
       textFormat: Text.RichText
       font.family: root.bar ? root.bar.fontFamily : Style.font.family
       font.pixelSize: root.vertical ? Style.font.icon : Style.font.body
@@ -1964,7 +1974,7 @@ BarWidget {
 
     Loader {
       active: iconCell.svg !== ""
-      opacity: iconCell.dim
+      opacity: iconCell.strength
       width: glyph.width
       height: glyph.height
       sourceComponent: Item {
@@ -1983,7 +1993,7 @@ BarWidget {
         layer.effect: MultiEffect {
           brightness: 1
           colorization: 1
-          colorizationColor: iconCell.ink
+          colorizationColor: iconCell.tint
           maskEnabled: iconCell.badged
           maskInverted: true
           maskSource: cutout
@@ -1996,7 +2006,7 @@ BarWidget {
     Text {
       id: count
       visible: iconCell.part.count > 1
-      opacity: iconCell.dim
+      opacity: iconCell.strength
       x: root.vertical ? (glyph.implicitWidth - implicitWidth) / 2 : iconCell.countX
       y: glyph.baselineOffset - baselineOffset + (root.vertical ? Math.round(implicitHeight * 0.55) : 0)
       text: root.countText(iconCell.part.count)
