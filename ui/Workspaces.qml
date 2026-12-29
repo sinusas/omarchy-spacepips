@@ -663,15 +663,23 @@ BarWidget {
   property string menuExpanded: ""  // the window whose own actions are shown
   property var menuRows: []
 
+  // Where "here" is: the workspace in front, as the strip labels it.
+  function hereName() {
+    if (typeof root.activeKey === "string") return root.activeKey.slice(5)
+    return root.activeKey > 0 ? "workspace " + root.displayWorkspaceId(root.activeKey) : ""
+  }
+  onActiveKeyChanged: if (windowMenu.open) root.menuRows = root.menuModel(root.menuClients, root.menuStashed, root.menuExpanded)
+
   // The rows: {kind: "header" | "window" | "action" | "line", text, act, client, inner}.
   function menuModel(clients, stashed, expanded) {
     var rows = []
+    var here = root.hereName()
     var act = function(text, name, client, inner) { rows.push({ kind: "action", text: text, act: name, client: client || null, inner: inner === true }) }
     var line = function() { if (rows[rows.length - 1].kind !== "line") rows.push({ kind: "line" }) }
     var moves = function(c, inner) {
-      if (stashed) act("Bring here", "here", c, inner)
+      if (stashed) act(here ? "Bring here (" + here + ")" : "Bring here", "here", c, inner)
       if (stashed || !inner) act(stashed ? "Show in the scratchpad" : "Go to window", "goto", c, inner)
-      if (!stashed && c.workspace && root.workspaceKey(c.workspace) !== root.activeKey) act("Bring here", "here", c, inner)
+      if (!stashed && c.workspace && root.workspaceKey(c.workspace) !== root.activeKey) act(here ? "Bring here (" + here + ")" : "Bring here", "here", c, inner)
       if (!stashed && root.showScratchpad) act("Put in the scratchpad", "stash", c, inner)
     }
     var cls = String(clients[0].class || "")
@@ -682,7 +690,7 @@ BarWidget {
       rows.push({ kind: "header", text: String(clients[0].title || name) })
       moves(clients[0], false)
     } else {
-      rows.push({ kind: "header", text: stashed ? "Scratchpad · click to bring here" : name || clients.length + " windows" })
+      rows.push({ kind: "header", text: stashed ? (here ? "Scratchpad · bring to " + here : "Scratchpad · click to bring here") : name || clients.length + " windows" })
       clients.forEach(function(c) {
         var open = expanded === String(c.address)
         rows.push({ kind: "window", text: String(c.title || c.class || "Untitled window"), act: stashed ? "here" : "goto", client: c, open: open })
@@ -698,6 +706,7 @@ BarWidget {
     if (root.streamsOf(clients, true).length > 0) act("Unmute", "unmute")
     if (clients.length === 1) { line(); act("Close", "close", clients[0]) }
     line()
+    if (oneApp && root.isGeneric(clients[0])) act("Draw an icon for " + (name.length > 30 ? name.slice(0, 29) + "…" : name) + "…", "draw")
     act("Spacepips settings…", "settings")
     return rows
   }
@@ -707,6 +716,7 @@ BarWidget {
     windowMenu.open = false
     if (!root.bar) return
     if (row.act === "settings") { root.openSettings(null); return }
+    if (row.act === "draw") { root.drawIcon(String(clients[0].class || "")); return }
     var address = row.client ? String(row.client.address) : ""
     if (row.client && !/^0x[0-9a-fA-F]+$/.test(address)) return
     if (row.act === "goto" && root.menuStashed) root.showStashed(address)
@@ -745,6 +755,12 @@ BarWidget {
     menuAnchor.y = at.y
     menuAnchor.width = item.width
     menuAnchor.height = item.height
+  }
+  // Whether the open menu is about any of these: its icon is shaded, so you can see which one it was.
+  function menuIsFor(clients) {
+    return windowMenu.open && (clients || []).some(function(c) {
+      return c && root.menuClients.some(function(m) { return m.address === c.address })
+    })
   }
   function expandInMenu(address) {
     root.menuExpanded = root.menuExpanded === address ? "" : address
@@ -793,6 +809,9 @@ BarWidget {
     if (ipc && ipc.title) return ipc.title
     return ""
   }
+
+  // An app without an icon of its own: the menu, the tooltip and the settings card offer to have one drawn.
+  function isGeneric(toplevel) { return root.windowClass(toplevel) !== "" && root.iconFor(toplevel) === IconRules.fallback }
 
   function iconFor(toplevel) {
     var cls = root.windowClass(toplevel).toLowerCase()
@@ -861,15 +880,19 @@ BarWidget {
     var entry = DesktopEntries.heuristicLookup(cls)
     root.bar.run("/usr/bin/python3 -I " + [root.drawScript, "start", cls, entry && entry.name ? String(entry.name) : ""].map(Util.shellQuote).join(" "))
   }
-  // The apps with a window open, for the settings card: [{cls, name, drawn}], by name.
+  // The apps with a window open, for the settings card: [{cls, name, drawn, generic}], those
+  // without an icon first, then by name.
   function openApps() {
     var seen = {}
     root.liveClients.forEach(function(c) {
       var cls = String(c && c.class || "")
-      if (cls && !seen[cls]) seen[cls] = { cls: cls, name: root.appName(cls), drawn: root.drawnIcon(cls) !== "" }
+      if (cls && !seen[cls]) seen[cls] = { cls: cls, name: root.appName(cls), drawn: root.drawnIcon(cls) !== "", generic: root.isGeneric(c) }
     })
     return Object.keys(seen).map(function(cls) { return seen[cls] })
-      .sort(function(a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1 })
+      .sort(function(a, b) {
+        if (a.generic !== b.generic) return a.generic ? -1 : 1
+        return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1
+      })
   }
   // Back to the standard icon; the drawing is kept beside it as <name>.svg.old.
   function undrawIcon(cls) {
@@ -1884,6 +1907,8 @@ BarWidget {
     readonly property var marks: iconCell.part.marks || root.marksFor(iconCell.part.clients)
     readonly property bool badged: iconCell.marks.doing !== "" || iconCell.marks.wants !== ""
     readonly property bool listed: iconCell.marks.lines.length > 0
+    readonly property bool generic: !iconCell.part.rest && iconCell.part.text === IconRules.fallback
+      && root.isGeneric((iconCell.part.clients || [])[0])
     // Both marks are centred on the icon's right edge: one near the top, one
     // near the bottom; half a mark sticks out past it. The ×N count is its own
     // Text after the marks, so they neither cover it nor cut into it.
@@ -1903,6 +1928,18 @@ BarWidget {
     // An icon of your own is an SVG: the glyph then only lends it its size.
     readonly property string svg: String(iconCell.part.text).indexOf("svg:") === 0
       ? String(iconCell.part.text).slice(4).replace(/\?\d+$/, "") : ""
+
+    // The icon whose menu is open.
+    Rectangle {
+      visible: !iconCell.part.rest && root.menuIsFor(iconCell.part.clients)
+      anchors.fill: parent
+      anchors.leftMargin: -Style.spaceReal(4)
+      anchors.rightMargin: anchors.leftMargin
+      anchors.topMargin: -Style.spaceReal(2)
+      anchors.bottomMargin: anchors.topMargin
+      radius: Style.spaceReal(6)
+      color: Util.alpha(iconCell.ink, 0.25)
+    }
 
     Text {
       id: glyph
@@ -2014,19 +2051,22 @@ BarWidget {
       // Without marks only the right click is the icon's; the rest goes to the pill under it.
       acceptedButtons: iconCell.listed ? Qt.LeftButton | Qt.RightButton : Qt.RightButton
       anchors.fill: parent
-      hoverEnabled: iconCell.listed
+      hoverEnabled: iconCell.listed || iconCell.generic
       cursorShape: Qt.PointingHandCursor
       // The bar's own tooltip, not PanelToolTip: a ToolTip lives inside
       // the bar's thin window and gets squashed into it.
       readonly property bool tooltipHovered: containsMouse
-      readonly property string tipText: iconCell.marks.lines.join("\n")
+      readonly property string tipText: iconCell.listed ? iconCell.marks.lines.join("\n")
+        : iconCell.generic ? "No icon for this app yet\nRight-click to have your agent draw one" : ""
       function syncTip() {
         if (!root.bar) return
-        if (containsMouse) root.bar.showTooltip(marksArea, tipText)
+        if (tooltipHovered) root.bar.showTooltip(marksArea, tipText)
         else root.bar.hideTooltip(marksArea)
       }
-      onContainsMouseChanged: { iconCell.listedHovered(containsMouse); syncTip() }
-      onTipTextChanged: if (containsMouse) syncTip()
+      onContainsMouseChanged: iconCell.listedHovered(containsMouse)
+      // Not above: the bar looks at tooltipHovered, which is still the old one there.
+      onTooltipHoveredChanged: syncTip()
+      onTipTextChanged: if (tooltipHovered) syncTip()
       Component.onDestruction: if (root && root.bar) root.bar.hideTooltip(marksArea)
       onClicked: (mouse) => {
         if (mouse.button === Qt.RightButton) iconCell.menuRequested()

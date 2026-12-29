@@ -243,7 +243,7 @@ KeyboardPanel {
             x: Style.space(18)
             width: app.width - x - (standard.visible ? standard.width : 0)
             clip: true
-            text: app.modelData.name
+            text: app.modelData.name + (app.modelData.generic ? " · generic" : "")
             onTriggered: { card.open = false; card.widget.drawIcon(app.modelData.cls) }
           }
           // Only an app with a drawn icon can go back to the standard one.

@@ -54,8 +54,9 @@ followed.
 </tr>
 </table>
 
-The menu goes to a window, brings it here, puts it in the scratchpad, opens another, clears its pips,
-pauses or mutes it, or closes it. Only what applies is listed. The scratchpad's `S` pill has the same menu.
+The menu goes to a window, brings it to the workspace you are on, puts it in the scratchpad, opens
+another, clears its pips, pauses or mutes it, or closes it. Only what applies is listed, and the icon it
+belongs to is shaded while it is open. The scratchpad's `S` pill has the same menu.
 
 A change on the settings card applies right away. To open it from a key binding: `omarchy-shell spacepips settings`
 (on Omarchy's own bar; on a replacement bar, right-click).
@@ -95,7 +96,7 @@ to draw.
 - New email is a number it asks HEY's bar plugin for. GitHub and Fizzy counts come from `gh` and `fizzy`.
 - For Claude Code they read `~/.claude/sessions` and the title of each open session from its
   transcript. Turn it off with `claudeStatus`.
-- "Draw an app's icon…" starts your agent with a fixed text, which goes to that agent's AI service like
+- "Draw an icon for …" and "Draw an app's icon…" start your agent with a fixed text, which goes to that agent's AI service like
   anything else you ask it. It holds the app's name, its window class and the paths of the icon and of
   this plugin (so your user name too), never a window's title. The whole text is in [`draw-icon.py`](scripts/draw-icon.py).
   Omarchy starts most agents so that they act without asking first. If you have not chosen one, the text goes
@@ -109,9 +110,11 @@ to draw.
 <details id="your-own-icons">
 <summary><b>Your own icons</b></summary>
 
-**Draw an app's icon…** on the settings card lists your open apps. Pick one, and your coding
-agent (the one Omarchy uses) draws an icon for it. It opens in a terminal, so you can tell it what to
-change. The bar shows the icon as soon as it is saved, in your theme's color. **Use standard** goes back.
+Spacepips knows several hundred apps. One it does not know gets a generic window icon: right-click it and
+pick **Draw an icon for …**, and your coding agent (the one Omarchy uses) draws one. **Draw an app's icon…**
+on the settings card does the same for any open app, those without an icon first. The agent opens in a
+terminal, so you can tell it what to change. The bar shows the icon as soon as it is saved, in your theme's
+color. **Use standard** on the settings card goes back.
 
 You can also put a file there yourself: `~/.config/spacepips/icons/<window class>.svg`, in lower
 case. Only its shape counts. To see the classes of your open windows:

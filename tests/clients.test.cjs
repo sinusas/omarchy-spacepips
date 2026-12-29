@@ -377,9 +377,9 @@ test('the right-click menu offers only what applies', () => {
   const zen = (a, ws, extra = {}) => client(a, ws, 'zen', { pid: 7, title: 'Page ' + a, ...extra });
   const make = (clients, extra = {}) => {
     const root = marksModel(Object.assign({ liveClients: clients, activeKey: 1, showScratchpad: true,
-      newWindowAction: cls => cls === 'zen' ? {} : null, privateWindowAction: cls => cls === 'zen' ? {} : null, appName: cls => cls, playersOf: () => [] }, extra));
+      newWindowAction: cls => cls === 'zen' ? {} : null, privateWindowAction: cls => cls === 'zen' ? {} : null, appName: cls => cls, playersOf: () => [], isGeneric: c => c.class.startsWith('odd'), displayWorkspaceId: id => id }, extra));
     const context = vm.createContext({ root });
-    for (const name of ['clearable', 'menuModel']) { vm.runInContext(helper(name), context); root[name] = context[name]; }
+    for (const name of ['clearable', 'hereName', 'menuModel']) { vm.runInContext(helper(name), context); root[name] = context[name]; }
     return root;
   };
   const texts = rows => Array.from(rows, r => (r.inner ? '  ' : '') + (r.kind === 'line' ? '-' : r.text));
@@ -389,13 +389,75 @@ test('the right-click menu offers only what applies', () => {
   const two = [zen('0x1', 1), zen('0x2', 2)];
   const root = make(two, { unread: { 2: 1 }, apps: { live: [], jobs: [], counts: {}, sound: [[9, 7]], streams: [{ node: 61, pids: [9, 7], muted: false }] } });
   assert.deepEqual(texts(root.menuModel(two, false, '0x2')),
-    ['zen', 'Page 0x1', 'Page 0x2', '  Bring here', '  Put in the scratchpad', '  Close', '-', 'New window', 'Private window', 'Clear pips', 'Mute', '-', 'Spacepips settings…']);
+    ['zen', 'Page 0x1', 'Page 0x2', '  Bring here (workspace 1)', '  Put in the scratchpad', '  Close', '-', 'New window', 'Private window', 'Clear pips', 'Mute', '-', 'Spacepips settings…']);
   assert.deepEqual(Array.from(root.streamsOf(two, false)), [61]);
   const mixed = [zen('0x1', 1), client('0x3', 1, 'blender', { pid: 8, title: 'Scene' })];
-  assert.deepEqual(texts(make(mixed).menuModel(mixed, true, '')), ['Scratchpad · click to bring here', 'Page 0x1', 'Scene', '-', 'Spacepips settings…']);
+  assert.deepEqual(texts(make(mixed).menuModel(mixed, true, '')), ['Scratchpad · bring to workspace 1', 'Page 0x1', 'Scene', '-', 'Spacepips settings…']);
   const b = [mixed[1]];
   assert.deepEqual(texts(make(b, { apps: { live: [], jobs: [], counts: {}, sound: [], streams: [{ node: 62, pids: [8], muted: true }] } }).menuModel(b, true, '')),
-    ['Scene', 'Bring here', 'Show in the scratchpad', '-', 'Unmute', '-', 'Close', '-', 'Spacepips settings…']);
+    ['Scene', 'Bring here (workspace 1)', 'Show in the scratchpad', '-', 'Unmute', '-', 'Close', '-', 'Spacepips settings…']);
+  // Here is the workspace in front, by its name if it has one.
+  assert.equal(texts(make(b, { activeKey: 'name:mail' }).menuModel(b, true, ''))[1], 'Bring here (mail)');
+  assert.equal(texts(make(b, { activeKey: -1 }).menuModel(b, true, ''))[1], 'Bring here');
+  // Only an app without an icon of its own is offered one, and only when the icon is that one app's.
+  const odd = [client('0x4', 1, 'odd', { title: 'T' })];
+  assert.deepEqual(texts(make(odd).menuModel(odd, false, '')).slice(-2), ['Draw an icon for odd…', 'Spacepips settings…']);
+  const long = [client('0x5', 1, 'odd' + 'x'.repeat(90), { title: 'T' })];
+  assert.ok(texts(make(long).menuModel(long, false, '')).at(-2).length < 50);
+  const both = odd.concat(long);
+  assert.equal(texts(make(both).menuModel(both, true, '')).some(t => t.startsWith('Draw')), false);
+});
+
+test('the icon whose menu is open, also after its windows part ways', () => {
+  const root = { menuClients: [client('0x1', 1), client('0x2', 1)] };
+  const windowMenu = { open: true };
+  const context = vm.createContext({ root, windowMenu });
+  vm.runInContext(helper('menuIsFor'), context);
+  assert.equal(context.menuIsFor([client('0x2', 1)]), true);
+  assert.equal(context.menuIsFor([client('0x3', 1)]), false);
+  assert.equal(context.menuIsFor(undefined), false);
+  windowMenu.open = false;
+  assert.equal(context.menuIsFor([client('0x2', 1)]), false);
+});
+
+function iconRules() {
+  const context = vm.createContext({ console });
+  vm.runInContext(readFileSync(join(__dirname, '..', 'ui', 'IconRules.js'), 'utf8').replace('.pragma library', ''), context);
+  return context;
+}
+
+test('apps: found by class or the last part of it, never by title', () => {
+  const rules = iconRules();
+  const { resolve, fallback, appIcon } = rules;
+  for (const cls of ['org.gnome.resources', 'net.nokyan.resources', 'omaview', 'omacalc', 'folio', 'localsend', 'org.kde.kdenlive', 'kdenlive', 'mullvad vpn', 'opera'])
+    assert.ok(appIcon(cls) && resolve(cls, '') === appIcon(cls), cls);
+  assert.equal(resolve('odd', 'resources'), fallback);
+  assert.equal(resolve('odd', ''), fallback);
+  assert.equal(resolve('', 'constructor'), fallback);
+  assert.equal(resolve('org.odd.constructor', ''), fallback);
+  // An app that is hosted on GitHub is not GitHub; the site is.
+  assert.equal(resolve('io.github.someone.odd', ''), fallback);
+  assert.notEqual(resolve('chrome-github.com__-default', ''), fallback);
+  assert.equal(resolve('page.codeberg.someone.odd', ''), fallback);
+  assert.equal(resolve('code', ''), resolve('com.visualstudio.code', ''));
+  // A terminal or browser still goes by its title first.
+  assert.notEqual(resolve('org.gnome.ptyxis', 'nvim'), appIcon('org.gnome.ptyxis'));
+  // Your own rules come before all of it.
+  rules.setCustom([{ match: '^omaview$', icon: 'X' }], '/icons/');
+  assert.equal(resolve('omaview', ''), 'X');
+  assert.equal(resolve('folio', ''), appIcon('folio'));
+});
+
+test('the table of apps: one character per icon, each app once, as it is looked up', () => {
+  const seen = new Set();
+  for (const { icon, apps } of iconRules().apps) {
+    assert.equal([...icon].length, 1, apps);
+    for (const app of apps.split(', ')) {
+      assert.match(app, /^[a-z0-9@._/ -]+$/);
+      assert.ok(!seen.has(app), app + ' twice');
+      seen.add(app);
+    }
+  }
 });
 
 test('Clear pip clears what a look would, and leaves a blocked agent', () => {
@@ -492,12 +554,13 @@ test('a changed setting leaves the others alone', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(saved)), ['x', { id: 'x', customCounts: [1], showEmpty: true }]);
 });
 
-test('the icon list has each open app once, by name', () => {
-  const root = { liveClients: [client('0x1', 1, 'zen'), client('0x2', 2, 'zen'), client('0x3', 1, 'blender'), client('0x4', 1, '')],
-    appName: cls => cls === 'zen' ? 'Zen' : cls, drawnIcon: cls => cls === 'zen' ? 'svg:/z' : '' };
+test('the icon list has each open app once: without an icon first, then by name', () => {
+  const root = { liveClients: [client('0x1', 1, 'zen'), client('0x2', 2, 'zen'), client('0x3', 1, 'blender'), client('0x4', 1, ''), client('0x5', 1, 'odd')],
+    appName: cls => cls === 'zen' ? 'Zen' : cls, drawnIcon: cls => cls === 'zen' ? 'svg:/z' : '', isGeneric: c => c.class === 'odd' };
   const context = vm.createContext({ root });
   vm.runInContext(helper('openApps'), context);
-  assert.deepEqual(JSON.parse(JSON.stringify(context.openApps())), [{ cls: 'blender', name: 'blender', drawn: false }, { cls: 'zen', name: 'Zen', drawn: true }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.openApps())), [{ cls: 'odd', name: 'odd', drawn: false, generic: true },
+    { cls: 'blender', name: 'blender', drawn: false, generic: false }, { cls: 'zen', name: 'Zen', drawn: true, generic: false }]);
 });
 
 test('workspaces that have only a name', () => {
