@@ -31,6 +31,7 @@ GLOBAL_EVENTS = [
 ]
 TICK = 10.0
 MAX_AGENTS = 64
+MAX_PRINT = 1024 * 1024  # a line for the bar, which reads it whole
 
 
 def request(method, params, timeout=3.0):
@@ -138,6 +139,8 @@ def subscribe(panes):
 
 def emit(obj, last):
     line = json.dumps(obj, separators=(",", ":"), sort_keys=True)
+    if len(line) > MAX_PRINT:  # the bar keeps what it has
+        return last
     if line != last:
         sys.stdout.write(line + "\n")
         sys.stdout.flush()

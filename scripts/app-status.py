@@ -96,6 +96,7 @@ MAX_SESSION = 64 * 1024         # a Claude Code session file
 MAX_TRANSCRIPT = 1_000_000      # the end of a transcript, for its title
 MAX_NOTIFICATIONS = 4 * 1024 * 1024  # a notification file
 MAX_SENDERS, MAX_ASKED, MAX_APPS = 256, 64, 64  # of the launcher broadcast
+MAX_PRINT = 1024 * 1024        # a line for the bar, which reads it whole
 TICK = os.sysconf("SC_CLK_TCK")
 UID = os.getuid()
 
@@ -1118,6 +1119,8 @@ class Counts(Worker):
 
 def emit(obj, last):
     line = json.dumps(obj, separators=(",", ":"), sort_keys=True)
+    if len(line) > MAX_PRINT:  # the bar keeps what it has
+        return last
     if line != last:
         sys.stdout.write(line + "\n")
         sys.stdout.flush()

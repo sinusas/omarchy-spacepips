@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { readdirSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
@@ -652,4 +652,52 @@ test('a busyIgnore that is no regular expression falls back to the standard one'
   assert.ok(value('').test('zen'));
   assert.ok(value('(').test('foot'));
   assert.ok(value('^mine$').test('mine') && !value('^mine$').test('zen'));
+});
+
+// The body of a LimitedRead's onComplete, by the id it has.
+function complete(id) {
+  const at = source.slice(source.indexOf(`id: ${id}`));
+  return at.match(/onComplete: function\(text\) \{([\s\S]*?)\n    \}\n/)[1];
+}
+
+test('a snapshot that is cut off or no list leaves the last one', () => {
+  const root = { liveClients: ['last'], clientsLoaded: true, workspaceRules: ['last'], rulesLoaded: true, revision: 0 };
+  const run = (id, text) => vm.runInNewContext(`(function() {${complete(id)}\n})()`, { root, text });
+  for (const text of ['[{"address": "0x1", "cla', '{}', 'null', 'no Hyprland']) {
+    run('clientsProc', text);
+    run('rulesProc', text);
+    assert.deepEqual(root.liveClients, ['last']);
+    assert.deepEqual(root.workspaceRules, ['last']);
+  }
+  run('clientsProc', '[{"address": "0x1"}]');
+  assert.equal(root.liveClients[0].address, '0x1');
+  run('rulesProc', '[{"workspaceString": "3", "monitor": "DP-1"}]');
+  assert.equal(root.workspaceRules[0].id, 3);
+});
+
+test('monitor blocks: a half-written file leaves the last ones', () => {
+  const root = { blockByMonitor: {}, highestBlock: -1 };
+  const context = vm.createContext({ root });
+  vm.runInContext(helper('readBlocks'), context);
+  context.readBlocks('0\teDP-1\tPanel\n1\tDP-2\tDell\n');
+  assert.deepEqual({ ...root.blockByMonitor }, { 'eDP-1': 0, 'DP-2': 1 });
+  for (const text of ['', '0\teDP-1\tPa', '0\teDP-1\tPanel\n1\tDP']) {
+    context.readBlocks(text);
+    assert.deepEqual({ ...root.blockByMonitor }, { 'eDP-1': 0, 'DP-2': 1 });
+    assert.equal(root.highestBlock, 1);
+  }
+  context.readBlocks('\n');   // what a missing file counts as
+  assert.equal(root.highestBlock, -1);
+});
+
+test('the shell reads files and commands only through the limits', () => {
+  const ui = join(__dirname, '..', 'ui');
+  for (const file of readdirSync(ui).filter(f => f.endsWith('.qml'))) {
+    const text = readFileSync(join(ui, file), 'utf8');
+    if (file !== 'LimitedRead.qml') assert.doesNotMatch(text, /StdioCollector/, file);
+    if (file !== 'LimitedFile.qml') assert.doesNotMatch(text, /FileView \{/, file);
+  }
+  const watcher = readFileSync(join(ui, 'LimitedFile.qml'), 'utf8');
+  assert.match(watcher, /preload: false/);
+  assert.doesNotMatch(watcher, /\.text\(\)|\.data\(\)|onLoaded/);
 });

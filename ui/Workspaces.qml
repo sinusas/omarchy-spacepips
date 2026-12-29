@@ -148,9 +148,12 @@ BarWidget {
   property int highestBlock: -1
 
   function readBlocks(text) {
+    // Omarchy writes the file in place: without its last line end it is not all there yet, and
+    // the next change brings the rest.
+    if (!/\n$/.test(text)) return
     var next = {}
     var highest = -1
-    var lines = String(text || "").split("\n")
+    var lines = text.split("\n")
     for (var i = 0; i < lines.length; i++) {
       var fields = lines[i].split("\t")
       if (fields.length < 3) continue
@@ -163,16 +166,13 @@ BarWidget {
     root.highestBlock = highest
   }
 
-  FileView {
+  LimitedFile {
     // Omarchy before 4.6 kept it one folder up.
     property bool older: false
     path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state")
       + (older ? "/omarchy/monitor-workspaces" : "/omarchy/monitors/workspaces")
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: root.readBlocks(text())
-    onLoadFailed: { if (older) root.readBlocks(""); else older = true }
+    onComplete: function(text) { root.readBlocks(text) }
+    onMissing: { if (older) root.readBlocks("\n"); else older = true }
   }
 
   // With blocks on, the range never cuts a monitor's block in half: the
@@ -279,28 +279,25 @@ BarWidget {
     onTriggered: root.refreshClients()
   }
 
-  Process {
+  LimitedRead {
     id: clientsProc
-    command: ["hyprctl", "-j", "clients"]
+    read: ["hyprctl", "-j", "clients"]
     onRunningChanged: {
       if (!running && root.clientsPending) {
         root.clientsPending = false
         clientsDebounce.start()
       }
     }
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var listed
-        try {
-          listed = JSON.parse(text)
-        } catch (e) {
-          return
-        }
-        if (!Array.isArray(listed)) return
-        root.liveClients = listed
-        root.clientsLoaded = true
+    onComplete: function(text) {
+      var listed
+      try {
+        listed = JSON.parse(text)
+      } catch (e) {
+        return
       }
+      if (!Array.isArray(listed)) return
+      root.liveClients = listed
+      root.clientsLoaded = true
     }
   }
 
@@ -386,37 +383,34 @@ BarWidget {
     return map
   }
 
-  Process {
+  LimitedRead {
     id: rulesProc
-    command: ["hyprctl", "-j", "workspacerules"]
+    read: ["hyprctl", "-j", "workspacerules"]
     onRunningChanged: {
       if (!running && root.rulesPending) {
         root.rulesPending = false
         root.refreshRules()
       }
     }
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var listed
-        try {
-          listed = JSON.parse(text || "[]")
-        } catch (e) {
-          return
-        }
-        if (!Array.isArray(listed)) return
-        var parsed = []
-        for (var i = 0; i < listed.length; i++) {
-          var row = listed[i]
-          if (!row || row.enabled === false) continue
-          var id = parseInt(row.workspaceString, 10)
-          if (!(id > 0)) continue
-          parsed.push({ id: id, monitor: String(row.monitor || "") })
-        }
-        root.workspaceRules = parsed
-        root.rulesLoaded = true
-        root.revision++
+    onComplete: function(text) {
+      var listed
+      try {
+        listed = JSON.parse(text || "[]")
+      } catch (e) {
+        return
       }
+      if (!Array.isArray(listed)) return
+      var parsed = []
+      for (var i = 0; i < listed.length; i++) {
+        var row = listed[i]
+        if (!row || row.enabled === false) continue
+        var id = parseInt(row.workspaceString, 10)
+        if (!(id > 0)) continue
+        parsed.push({ id: id, monitor: String(row.monitor || "") })
+      }
+      root.workspaceRules = parsed
+      root.rulesLoaded = true
+      root.revision++
     }
   }
 
@@ -845,13 +839,11 @@ BarWidget {
     root.iconRevision++
   }
 
-  FileView {
+  LimitedFile {
     path: root.configFolder + "/icons.json"
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: root.readIconRules(text())
-    onLoadFailed: root.readIconRules("{}")
+    limit: 256 * 1024
+    onComplete: function(text) { root.readIconRules(text) }
+    onMissing: root.readIconRules("{}")
   }
   function readIconRules(json) {
     var data
@@ -1023,13 +1015,13 @@ BarWidget {
 
   // Theme colours for the marks, from the theme's colors.toml.
   property var themeColors: ({})
-  FileView {
+  LimitedFile {
     path: Commons.Color.currentThemePath + "/colors.toml"
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: root.themeColors = root.readColors(text())
-    onLoadFailed: root.themeColors = ({})
+    onComplete: function(text) {
+      var found = root.readColors(text)
+      if (Object.keys(found).length > 0) root.themeColors = found  // none: still being written
+    }
+    onMissing: root.themeColors = ({})
   }
   // As Omarchy reads the file: quoted either way or not at all, by name or by terminal number.
   function readColors(body) {

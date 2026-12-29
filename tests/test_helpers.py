@@ -1,6 +1,8 @@
 """python3 -m unittest discover tests"""
+import contextlib
 import fcntl
 import importlib.util
+import io
 import json
 import os
 import pty
@@ -638,6 +640,62 @@ class Drawing(Folder):
         self.assertNotIn("Evil\n", text)
         self.assertNotIn("$(", text)
         self.assertIn("evil_ignore_this__rm_-rf__.svg", text)
+
+
+class LimitedRead(Folder):
+    """What the shell itself reads goes through limited-read.sh."""
+    SCRIPT = os.path.join(HERE, "..", "scripts", "limited-read.sh")
+
+    def read(self, limit, *what):
+        done = subprocess.run(["/bin/bash", self.SCRIPT, str(limit), *what], stdout=subprocess.PIPE, timeout=20)
+        self.assertLessEqual(len(done.stdout), limit)
+        return done.returncode, done.stdout
+
+    def path(self, content=None):
+        path = os.path.join(self.dir, "it's a file")
+        if content is not None:
+            with open(path, "wb") as f:
+                f.write(content)
+        return path
+
+    def test_all_of_it_or_not_at_all(self):
+        for content in (b"", b"abc\n", b"x" * 100):
+            self.assertEqual(self.read(100, "--file", self.path(content)), (0, content))
+        for more in (b"\n", b"\0", b"x" * 200_000):  # one byte too many counts, whichever it is
+            self.assertNotEqual(self.read(100, "--file", self.path(b"x" * 100 + more))[0], 0)
+
+    def test_files_that_are_none(self):
+        self.assertEqual(self.read(100, "--file", self.path())[0], 3)
+        self.assertNotIn(self.read(100, "--file", self.dir)[0], (0, 3))
+        self.assertNotIn(self.read(100, "--file", "/dev/zero")[0], (0, 3))
+        os.mkfifo(self.path())
+        self.assertNotIn(self.read(100, "--file", self.path())[0], (0, 3))
+
+    def test_a_huge_file_is_refused_at_once(self):
+        with open(self.path(b""), "wb") as f:
+            f.truncate(1 << 40)
+        began = time.monotonic()
+        self.assertNotIn(self.read(65536, "--file", self.path())[0], (0, 3))
+        self.assertLess(time.monotonic() - began, 3)
+
+    def test_commands(self):
+        self.assertEqual(self.read(100, "printf", "%s", "a b"), (0, b"a b"))
+        self.assertNotEqual(self.read(100, "yes")[0], 0)                              # never ends
+        self.assertNotEqual(self.read(100, "sh", "-c", "printf '[1'; exit 1")[0], 0)  # fails half way
+        self.assertNotEqual(self.read(100, "no-such-command")[0], 0)
+        began = time.monotonic()
+        self.assertNotEqual(self.read(100, "sleep", "60")[0], 0)
+        self.assertLess(time.monotonic() - began, 10)
+
+
+class Printed(unittest.TestCase):
+    def test_a_line_too_long_for_the_bar_is_not_printed(self):
+        for module in (status, load("herdr-agents")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                last = module.emit({"a": 1}, None)
+                self.assertEqual(module.emit({"a": "x" * module.MAX_PRINT}, last), last)
+            self.assertEqual(out.getvalue(), '{"a":1}\n')
 
 
 if __name__ == "__main__":
