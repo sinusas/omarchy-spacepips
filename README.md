@@ -14,7 +14,8 @@ by TheTrueFerret. If you want the workspace list without the pips and menus, use
 | --- | --- |
 | **Amber** dot | Needs you: an agent waits for an answer, a job failed, an app asks for attention |
 | **Green** dot | Finished, or unread, and you have not looked yet |
-| **Blue** arc or pie | Working; the pie fills when the progress is known |
+| **Blue** ring that turns | Working, no telling how long |
+| **Blue** pie that fills | Working, and this far along |
 | **Red** dot | Recording: microphone, camera, screen or computer audio |
 | Small bars | Playing sound |
 | Gray arc | Busy (a guess, from processor use) |
@@ -56,7 +57,7 @@ followed.
 
 The menu goes to a window, brings it to the workspace you are on, puts it in the scratchpad, opens
 another, clears its pips, pauses or mutes it, or closes it. Only what applies is listed, and the icon it
-belongs to has the accent color while it is open. The scratchpad's `S` pill has the same menu.
+belongs to is outlined while it is open. The scratchpad's `S` pill has the same menu.
 
 A change on the settings card applies right away. To open it from a key binding: `omarchy-shell spacepips settings`
 (on Omarchy's own bar; on a replacement bar, right-click).
