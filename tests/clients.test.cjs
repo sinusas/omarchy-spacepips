@@ -442,6 +442,12 @@ test('apps: found by class or the last part of it, never by title', () => {
   assert.equal(resolve('code', ''), resolve('com.visualstudio.code', ''));
   // A terminal or browser still goes by its title first.
   assert.notEqual(resolve('org.gnome.ptyxis', 'nvim'), appIcon('org.gnome.ptyxis'));
+  // "Citizen" in a page's title is not Zen, and a Windows VM is not just any remote desktop.
+  assert.equal(resolve('chromium', 'citizen kane - chromium'), resolve('chromium', ''));
+  assert.equal(resolve('app.zen_browser.zen', ''), resolve('zen', ''));
+  assert.notEqual(resolve('zen', ''), resolve('firefox', ''));
+  assert.notEqual(resolve('xfreerdp', 'windows vm - omarchy'), resolve('xfreerdp', 'freerdp: desk'));
+  assert.equal(resolve('xfreerdp', 'freerdp: desk'), appIcon('rustdesk'));
   // Your own rules come before all of it.
   rules.setCustom([{ match: '^omaview$', icon: 'X' }], '/icons/');
   assert.equal(resolve('omaview', ''), 'X');

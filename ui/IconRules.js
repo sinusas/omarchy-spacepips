@@ -27,7 +27,7 @@ var rules = [
   { pattern: "^snapmaker-luban$", icon: "\u{F042B}" }, // Snapmaker Luban (3D printer)
   { pattern: "^minecraft", icon: "\u{F0373}" }, // the game itself: "Minecraft 1.21"
   { pattern: "^maya", icon: "\u{F01A7}" }, // Autodesk Maya (cube)
-  { pattern: "^org\\.omarchy\\.agent$", icon: "󰊠" }, // omarchy agent: a Ghostty window with its own class
+  { pattern: "^org\\.omarchy\\.agent$", icon: "\u{F06A9}" }, // omarchy agent, before you pick one
   { pattern: "^org\\.omarchy\\.herdr$", icon: "\u{F0CC6}" }, // herdr (sheep)
   // No published logo for these: nearest Nerd Font glyph.
   { pattern: "^blackmagic raw", icon: "󰿎" }, // Blackmagic RAW Player / Speed Test
@@ -56,7 +56,7 @@ var rules = [
   { pattern: "chrome-gemini\\.google\\.com", icon: "\u{F0AE2}" }, // Gemini (four-point star)
   { pattern: "chrome-classroom\\.google\\.com", icon: "\u{F02C0}" }, // Google Classroom (nf-md-google_classroom)
   { pattern: "chrome-editor\\.rive\\.app", icon: "\u{F0559}" }, // Rive (curve)
-  { pattern: "chrome-login\\.tailscale\\.com", icon: "\u{F0582}" }, // Tailscale (VPN)
+  { pattern: "chrome-login\\.tailscale\\.com", icon: "\u{F099D}" }, // Tailscale (VPN)
   { pattern: "chrome-(www\\.)?netflix\\.com", icon: "\u{F0746}" }, // Netflix
   { pattern: "chrome-(launchpad\\.37signals|3\\.basecamp|app\\.basecamp)\\.com", icon: "\u{F0508}" }, // Basecamp
   { pattern: "chrome-(www\\.)?bilibili\\.com", icon: "\u{F07F4}" }, // Bilibili
@@ -85,51 +85,51 @@ var rules = [
   { pattern: "chrome-web\\.telegram\\.org", icon: "\u{F2C6}" }, // Telegram
   { pattern: "chrome-(www\\.)?youtube\\.com", icon: "󰗃" }, // YouTube
 
-  { pattern: "windows",                                                       icon: "" },
-  { pattern: "ai.opencode.desktop|opencode",                                  icon: "" },
+  { pattern: "^windows$|^windows vm",                                         icon: "" },
+  { pattern: "ai.opencode.desktop|opencode",                                  icon: "\u{F06A9}" },
   { pattern: "org.jellyfin.JellyfinDesktop|jellyfin",                         icon: "󰼁" },
-  { pattern: "chrome-claude.ai__-default|claude",                             icon: "󰭹" },
-  { pattern: ".*amazon.*",                                                    icon: "󰸩" },
+  { pattern: "chrome-claude.ai__-default|claude",                             icon: "\u{EC82}" },
+  { pattern: ".*amazon.*",                                                    icon: "\u{F270}" },
   { pattern: "^(?!(com|io)\\.github\\.).*github.*",                           icon: "󰊤" },
-  { pattern: ".*figma.*",                                                     icon: "󰣙" },
-  { pattern: ".*jira.*",                                                      icon: "󰗃" },
+  { pattern: ".*figma.*",                                                     icon: "\u{EF47}" },
+  { pattern: ".*jira.*",                                                      icon: "\u{F0303}" },
   { pattern: ".*youtube.*",                                                   icon: "󰗃" },
   { pattern: ".*reddit.*",                                                    icon: "󰑍" },
-  { pattern: ".*facebook.*",                                                  icon: "󰈎" },
+  { pattern: ".*facebook.*",                                                  icon: "\u{F020C}" },
   { pattern: ".*messenger.*",                                                 icon: "󰈎" },
   { pattern: ".*whatsapp.*",                                                  icon: "󰖣" },
   { pattern: ".*zapzap.*",                                                    icon: "󰖣" },
   { pattern: ".*gmail.*",                                                     icon: "󰊫" },
-  { pattern: ".*proton.*mail.*",                                              icon: "󰊫" },
-  { pattern: ".*ChatGPT.*",                                                   icon: "󰭹" },
-  { pattern: ".*deepseek.*",                                                  icon: "󰭹" },
-  { pattern: ".*qwen.*",                                                      icon: "󰭹" },
+  { pattern: ".*proton.*mail.*",                                              icon: "\u{F01EE}" },
+  { pattern: ".*ChatGPT.*",                                                   icon: "\u{EC81}" },
+  { pattern: ".*deepseek.*",                                                  icon: "\u{F06A9}" },
+  { pattern: ".*qwen.*",                                                      icon: "\u{F06A9}" },
   { pattern: ".*Monkeytype.*",                                                icon: "󰌌" },
-  { pattern: ".*Picture-in-Picture.*",                                        icon: "\u{F040C}" },
-  { pattern: "chrome-(x|twitter)\\.com",                                                 icon: "󰕄" },
-  { pattern: "chrome-mail\\.proton\\.me",                                        icon: "󰊫" },
-  { pattern: "twitter-x",                                                     icon: "󰕄" },
+  { pattern: ".*Picture-in-Picture.*",                                        icon: "\u{F0E57}" },
+  { pattern: "chrome-(x|twitter)\\.com",                                                 icon: "\u{EB72}" },
+  { pattern: "chrome-mail\\.proton\\.me",                                        icon: "\u{F01EE}" },
+  { pattern: "twitter-x",                                                     icon: "\u{EB72}" },
 
   // Browsers
   { pattern: "firefox|org.mozilla.firefox|librewolf|floorp|mercury-browser|[Cc]achy-browser", icon: "󰈹" },
-  { pattern: "zen",                                                           icon: "󰈹" },
+  { pattern: "^zen$|^zen-|zen_browser",                                       icon: "\u{F140}" },
   { pattern: "waterfox|waterfox-bin",                                         icon: "󰈹" },
   { pattern: "microsoft-edge",                                                icon: "󰇩" },
-  { pattern: "brave-browser|Brave-browser|Brave|brave",                       icon: "" },
-  { pattern: "tor browser",                                                   icon: "󰖂" },
+  { pattern: "brave-browser|Brave-browser|Brave|brave",                       icon: "\u{F0498}" },
+  { pattern: "tor browser",                                                   icon: "\u{F371}" },
   { pattern: "vivaldi",                                                       icon: "\u{F059F}" },
   { pattern: "Chromium|Thorium|[Cc]hrome",                                    icon: "󰊯" },
 
   // Chat & mail
   { pattern: "signal",                                                        icon: "󰍡" },
-  { pattern: "[Tt]elegram-desktop|org.telegram.desktop|io.github.tdesktop_x64.TDesktop", icon: "󰘦" },
+  { pattern: "[Tt]elegram-desktop|org.telegram.desktop|io.github.tdesktop_x64.TDesktop", icon: "\u{F2C6}" },
   { pattern: "discord|[Ww]ebcord|Vesktop",                                    icon: "󰙯" },
   { pattern: "slack",                                                         icon: "󰒱" },
-  { pattern: "[Tt]hunderbird|[Tt]hunderbird-esr",                             icon: "󰇮" },
+  { pattern: "[Tt]hunderbird|[Tt]hunderbird-esr",                             icon: "\u{F370}" },
   { pattern: "eu.betterbird.Betterbird",                                      icon: "󰇮" },
   { pattern: "claws-mail",                                                    icon: "󰇮" },
-  { pattern: "org.gnome.Evolution",                                           icon: "󰊫" },
-  { pattern: "org.gnome.Geary",                                               icon: "󰊫" },
+  { pattern: "org.gnome.Evolution",                                           icon: "\u{F01EE}" },
+  { pattern: "org.gnome.Geary",                                               icon: "\u{F01EE}" },
   { pattern: "Zoom",                                                          icon: "󰕧" },
 
   // Terminals & editors
@@ -147,14 +147,14 @@ var rules = [
   { pattern: "geany",                                                         icon: "󰅩" },
   { pattern: "^jetbrains-",                                                   icon: "󰅩" },
   { pattern: "android-studio",                                                icon: "󰀴" },
-  { pattern: "mousepad",                                                      icon: "󰇾" },
+  { pattern: "mousepad",                                                      icon: "\u{F0DC8}" },
   { pattern: "ghostwriter|org.kde.ghostwriter",                               icon: "󰷈" },
   { pattern: "org.gnome.TextEditor",                                          icon: "󰷈" },
 
   // Office & docs
   { pattern: "libreoffice-writer",                                            icon: "󰈙" },
   { pattern: "libreoffice-calc",                                              icon: "󰧷" },
-  { pattern: "libreoffice-startcenter",                                       icon: "󰏆" },
+  { pattern: "libreoffice-startcenter",                                       icon: "\u{F376}" },
   { pattern: "org.pwmt.zathura",                                              icon: "󰈦" },
   { pattern: "org.gnome.Contacts",                                            icon: "󰀉" },
 
@@ -169,17 +169,18 @@ var rules = [
   { pattern: "org.gnome.[Mm]usic",                                            icon: "󰝚" },
   { pattern: "rhythmbox",                                                     icon: "󰝚" },
   { pattern: "Cider",                                                         icon: "󰎆" },
-  { pattern: "obs|com.obsproject.Studio",                                     icon: "󰐍" },
-  { pattern: "gimp",                                                          icon: "󰏘" },
+  { pattern: "obs|com.obsproject.Studio",                                     icon: "\u{F0EC3}" },
+  { pattern: "gimp",                                                          icon: "\u{F338}" },
 
   // System & tools
-  { pattern: "cake_wallet",                                                   icon: "󰠓" },
-  { pattern: "feather",                                                       icon: "󰠓" },
-  { pattern: "Exodus|exodus",                                                 icon: "󰠓" },
+  { pattern: "cake_wallet",                                                   icon: "\u{F0584}" },
+  { pattern: "feather",                                                       icon: "\u{F0584}" },
+  { pattern: "Exodus|exodus",                                                 icon: "\u{F0584}" },
   { pattern: "com.transmissionbt.transmission.*",                             icon: "󰄠" },
   { pattern: "de.haeckerfelix.Fragments",                                     icon: "󰄠" },
   { pattern: "virt-manager|.virt-manager-wrapped|virtualbox manager|virtualbox", icon: "󰍺" },
   { pattern: "remmina",                                                       icon: "󰢹" },
+  { pattern: "^freerdp: ",                                                    icon: "󰢹" }, // by title: a Windows VM is the same program
   { pattern: "polkit-gnome-authentication-agent-1",                           icon: "󰒃" },
   { pattern: "nwg-look",                                                      icon: "󰔡" },
   { pattern: "[Pp]avucontrol|org.pulseaudio.pavucontrol",                     icon: "󰓃" },
@@ -188,7 +189,7 @@ var rules = [
   { pattern: "thunar|nemo",                                                   icon: "󰝰" },
   { pattern: "org.gnome.Nautilus|nautilus",                                   icon: "󰝰" },
   { pattern: "steam",                                                         icon: "󰓓" },
-  { pattern: "emulator",                                                      icon: "󰄭" },
+  { pattern: "emulator",                                                      icon: "\u{F011C}" },
   { pattern: "PrusaSlicer|UltiMaker-Cura|OrcaSlicer",                         icon: "󰐫" }
 ]
 
@@ -198,20 +199,21 @@ var rules = [
 var apps = [
   // System
   { icon: "\u{F04C5}", apps: "resources, missioncenter, systemmonitor, gnome-system-monitor, plasma-systemmonitor, system-monitoring-center, btop, htop, nvtop, bottom, glances, corex" }, // System monitors
-  { icon: "\u{F02CA}", apps: "diskutility, gnome-disks, partitionmanager, gparted, kdiskmark, bleachbit, czkawka, flatsweep" }, // Disks
+  { icon: "\u{F02CA}", apps: "diskutility, gnome-disks, partitionmanager, gparted, kdiskmark" }, // Disks
+  { icon: "\u{F00E2}", apps: "bleachbit, czkawka, flatsweep" }, // Cleaning up
   { icon: "\u{F0126}", apps: "baobab, filelight, disktree, qdirstat" }, // What fills the disk
   { icon: "\u{F129E}", apps: "impression, mediawriter, popsicle, isoimagewriter, usb-imager, rpi-imager, balenaetcher, bootqt" }, // USB sticks
   { icon: "\u{F0493}", apps: "systemsettings, org.gnome.settings, gnome-control-center, tweaks, refine, extensionmanager, org.gnome.extensions, cosmictweaks, dconf-editor, fcitx5-configtool, fcitx5-config-qt, gdmsettings, nwg-look" }, // Settings
   { icon: "\u{F08AE}", apps: "lact, goverlay, mangojuice, corectrl, nvidia-settings, gpuviewer, cpu-x" }, // Graphics cards
   { icon: "\u{F0210}", apps: "fan-control, coolercontrol" }, // Fans
   { icon: "\u{F037D}", apps: "solaar, piper, polychromatic, razergenie, app.polychromatic.controller" }, // Mice and keyboards
-  { icon: "\u{F1051}", apps: "openrgb" }, // Lights
+  { icon: "\u{F06E8}", apps: "openrgb" }, // Lights
   { icon: "\u{F042A}", apps: "system-config-printer, hplip, hp-toolbox" }, // Printers
   { icon: "\u{F06AB}", apps: "simplescan, simple-scan, skanlite, skanpage, naps2, epsonscan2, hp-uiscan, xsane" }, // Scanners
   { icon: "\u{F03D6}", apps: "bazaar, org.gnome.software, plasma-discover, org.kde.discover, pamac-manager, octopi, flatseal, warehouse, gearlever, appimagepool, org.omarchy.pkg-add-curated" }, // App stores and packages
   { icon: "\u{F006F}", apps: "dejadup, pikabackup, vorta, timeshift-gtk, limine-snapper-restore, btrfs-assistant, ludusavi" }, // Backups
   { icon: "\u{F037A}", apps: "boxes, quickgui, virt-manager, vmware, distroshelf, boxbuddy" }, // Virtual machines
-  { icon: "\u{F08B9}", apps: "rustdesk, anydesk, connections, teamviewer, vncviewer, freerdp, xfreerdp, krdc, gliff, bvnc, org.remmina.remmina" }, // Other computers
+  { icon: "\u{F08B9}", apps: "rustdesk, anydesk, connections, teamviewer, vncviewer, krdc, gliff, bvnc, org.remmina.remmina" }, // Other computers
   { icon: "\u{F0121}", apps: "scrcpy, org.kde.kdeconnect.app, kdeconnect-app" }, // Phones
   { icon: "\u{F00AF}", apps: "blueman-manager, bluetui, overskride, budslink" }, // Bluetooth
   { icon: "\u{F05A9}", apps: "nm-connection-editor, impala" }, // Networks
@@ -281,7 +283,8 @@ var apps = [
   { icon: "\u{F0F49}", apps: "libreoffice-draw, rnote, openboard" }, // Drawing and handwriting
   { icon: "\u{F01BC}", apps: "libreoffice-base, dbeaver, dbeavercommunity, pgadmin4, beekeeper-studio" }, // Databases
   { icon: "\u{F0784}", apps: "libreoffice-math, geogebra" }, // Formulas
-  { icon: "\u{F1517}", apps: "org.libreoffice.libreoffice, soffice, onlyoffice, org.onlyoffice.desktopeditors, nl.euro_office.desktopeditors, wps, wpsoffice, com.wps.office, com.collaboraoffice.office" }, // Office suites
+  { icon: "\u{F1517}", apps: "onlyoffice, org.onlyoffice.desktopeditors, nl.euro_office.desktopeditors, wps, wpsoffice, com.wps.office, com.collaboraoffice.office" }, // Office suites
+  { icon: "\u{F376}", apps: "org.libreoffice.libreoffice, soffice" }, // LibreOffice
   { icon: "\u{F082E}", apps: "logseq, joplin, joplin_desktop, @joplin/app-desktop, trilium, notesnook, standard-notes, anytype, appflowy" }, // Notes
   { icon: "\u{F039A}", apps: "sticky" }, // Sticky notes
   { icon: "\u{E848}", apps: "notion, notion-app" }, // Notion
@@ -308,10 +311,10 @@ var apps = [
   { icon: "\u{F02BB}", apps: "teams-for-linux, teams_for_linux" }, // Teams
   { icon: "\u{F0B79}", apps: "dino, simplex, session, threema-desktop, mattermost, mattermost-desktop, zulip, fluxer, viber" }, // Chat
   // Passwords and privacy
-  { icon: "\u{F07F5}", apps: "keepassxc, bitwarden, com.bitwarden.desktop, kwalletmanager, secrets, seahorse, org.gnome.seahorse.application, enpass, me.proton.pass, proton-pass" }, // Passwords
+  { icon: "\u{F030B}", apps: "keepassxc, bitwarden, com.bitwarden.desktop, kwalletmanager, secrets, seahorse, org.gnome.seahorse.application, enpass, me.proton.pass, proton-pass" }, // Passwords
   { icon: "\u{F0881}", apps: "onepassword" }, // 1Password
   { icon: "\u{F09AF}", apps: "authenticator, io.ente.auth, yubioath" }, // Login codes
-  { icon: "\u{F0582}", apps: "com.protonvpn.www, protonvpn, protonvpn-app, mullvad vpn, nordvpn, surfshark, vpnunlimited, nymvpn, eovpn, org.mozilla.vpn, trayscale, ktailctl" }, // VPNs
+  { icon: "\u{F099D}", apps: "com.protonvpn.www, protonvpn, protonvpn-app, mullvad vpn, nordvpn, surfshark, vpnunlimited, nymvpn, eovpn, org.mozilla.vpn, trayscale, ktailctl" }, // VPNs
   // Building things
   { icon: "\u{F0174}", apps: "eclipse, lapce, cursor, windsurf, antigravity, helix, pycharm-community, pycharm-professional, intellij-idea-community, intellij-idea-ultimate, org.eclipse.java" }, // Code editors
   { icon: "\u{E632}", apps: "emacs" }, // Emacs
@@ -323,7 +326,9 @@ var apps = [
   { icon: "\u{F109B}", apps: "postman, bruno, insomnia, hoppscotch" }, // Web services
   { icon: "\u{F0317}", apps: "wireshark, winbox, ipscan" }, // Networks
   { icon: "\u{F06AF}", apps: "unityhub" }, // Unity
-  { icon: "\u{F06A9}", apps: "lm-studio, lm studio, alpaca, jan, newelle, lumo, codex, org.omarchy.codex, org.omarchy.pi, org.omarchy.omp, org.omarchy.ori, org.omarchy.muse, org.omarchy.mcode, org.omarchy.kimi, org.omarchy.kilo, org.omarchy.grok, org.omarchy.freebuff, org.omarchy.dsh, org.omarchy.devin, org.omarchy.cursor-agent, org.omarchy.crush, org.omarchy.copilot, org.omarchy.amp, org.omarchy.agy" }, // AI
+  { icon: "\u{F06A9}", apps: "lm-studio, lm studio, alpaca, jan, newelle, lumo, org.omarchy.pi, org.omarchy.omp, org.omarchy.ori, org.omarchy.muse, org.omarchy.mcode, org.omarchy.kimi, org.omarchy.kilo, org.omarchy.grok, org.omarchy.freebuff, org.omarchy.dsh, org.omarchy.devin, org.omarchy.cursor-agent, org.omarchy.crush, org.omarchy.amp, org.omarchy.agy" }, // AI
+  { icon: "\u{EC81}", apps: "codex, org.omarchy.codex, codex-desktop, openai-codex-desktop, chatgpt-desktop" }, // Codex and ChatGPT
+  { icon: "\u{EC1E}", apps: "org.omarchy.copilot" }, // Copilot
   { icon: "\u{F011B}", apps: "edu.mit.scratch, turbowarp" }, // Scratch
   // Games
   { icon: "\u{F0297}", apps: "heroic, com.heroicgameslauncher.hgl, lutris, com.epicgames.launcher, itch, faugus-launcher, retrodeck, sober, vinegar, antimicrox, moonlight, sunshine, parsec, greenlight, geforcenow-electron, chiaki, chiaki4deck, supertuxkart, supertux, xonotic, osu, sh.ppy.osu, zeroad, fightcade, xivlauncher, pokemmo, vintagestory, openmw, uzdoom, srb2, quadra, mocktail, stud, spacecadetpinball, ruffle, xstreamingdesktop, playtron, battle.net" }, // Games
