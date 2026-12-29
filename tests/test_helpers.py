@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -26,13 +27,21 @@ def load(name):
 status, draw = load("app-status"), load("draw-icon")
 
 
+def until(ready, seconds=10):
+    deadline = time.monotonic() + seconds
+    while not ready():
+        if time.monotonic() > deadline:
+            raise AssertionError("it never came")
+        time.sleep(0.02)
+
+
 class Folder(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
 
 
-class ClaudeSessions(Folder):
+class ClaudeFolder(Folder):
     def setUp(self):
         super().setUp()
         self.old, status.CLAUDE_DIR = status.CLAUDE_DIR, self.dir + "/"
@@ -46,6 +55,8 @@ class ClaudeSessions(Folder):
         with open(self.dir + "/sessions/1.json", "w") as f:
             json.dump({"pid": os.getpid(), "sessionId": "abc", "status": state, **extra}, f)
 
+
+class ClaudeSessions(ClaudeFolder):
     def test_a_turn(self):
         claude, seen = status.Claude(), []
         for state in ("idle", "busy", "waiting", "busy", "idle", "idle", "busy", "shell"):
@@ -88,6 +99,102 @@ class InTmux(Folder):
         self.assertIn(os.getpid(), found)
 
 
+class Limits(ClaudeFolder):
+    """Whatever others write or send, only so much of it is read."""
+
+    def huge(self, path):
+        with open(path, "w") as f:
+            f.truncate(2 ** 40)  # takes no room, but reading it all would never end
+
+    def test_session_files(self):
+        self.say("busy")
+        self.huge(self.dir + "/sessions/2.json")
+        os.mkfifo(self.dir + "/sessions/3.json")
+        os.mkdir(self.dir + "/sessions/7.json")
+        for name, text in (("4", '{"pid": 1e400, "sessionId": "x"}'), ("5", "[" * 60000), ("6", "[1]")):
+            with open(f"{self.dir}/sessions/{name}.json", "w") as f:
+                f.write(text)
+        claude, opened = status.Claude(), []
+        for _ in range(3):
+            agent, = claude.agents(status.proc_table())
+            self.assertEqual(agent["title"], "Fix the build")
+            opened.append(len(os.listdir("/proc/self/fd")))
+        self.assertEqual(opened[0], opened[-1])  # what is refused is closed again
+
+    def test_only_the_end_of_a_transcript(self):
+        path = self.dir + "/projects/x/abc.jsonl"
+        self.huge(path)
+        with open(path, "a") as f:
+            f.write('\n{"type":"ai-title","aiTitle":"At the end"}\n')
+        self.assertEqual(status.Claude.title("abc"), "At the end")
+
+    def test_notification_files(self):
+        with open(self.dir + "/history.json", "w") as f:
+            json.dump([{"key": "old"}], f)
+        self.huge(self.dir + "/live.json")
+        notes = status.Notifications(self.dir)
+        self.assertEqual([r["key"] for r in notes.current()], ["old"])  # one does not cost the other
+        with open(self.dir + "/live.json", "w") as f:
+            json.dump([{"key": "new"}], f)
+        self.assertEqual([r["key"] for r in notes.current()], ["new", "old"])
+        self.huge(self.dir + "/live.json")
+        self.assertEqual([r["key"] for r in notes.current()], ["new", "old"])
+
+    def test_a_notification_file_that_is_no_file(self):
+        with open(self.dir + "/real", "w") as f:
+            json.dump([{"key": "linked"}], f)
+        os.symlink(self.dir + "/real", self.dir + "/live.json")
+        for make in (os.mkfifo, os.mkdir):
+            make(self.dir + "/history.json")
+            self.assertEqual([r["key"] for r in status.Notifications(self.dir).current()], ["linked"])
+            os.rmdir(self.dir + "/history.json") if make is os.mkdir else os.remove(self.dir + "/history.json")
+
+    def test_what_a_command_prints(self):
+        counts = status.Counts()
+        self.assertEqual(counts.output(["echo", "7"], 5), "7\n")
+        for read in (lambda: counts.output(["sh", "-c", "echo $$ > %s/pid; exec yes" % self.dir], 30),
+                     lambda: status.ask(["sh", "-c", "echo $$ > %s/pid; exec yes" % self.dir], 30)):
+            began = time.monotonic()
+            self.assertRaises(status.TooLarge, read)
+            self.assertLess(time.monotonic() - began, 10)
+            with open(self.dir + "/pid") as f:
+                self.assertFalse(os.path.exists("/proc/" + f.read().strip()))
+        for slow in ("sleep 30", "while :; do echo; sleep 0.05; done", "exec >&-; sleep 30"):
+            began = time.monotonic()
+            self.assertRaises(subprocess.TimeoutExpired, counts.output, ["sh", "-c", slow], 0.5)
+            self.assertLess(time.monotonic() - began, 5)
+
+    def test_a_monitor_that_never_pauses(self):
+        lines = status.Lines(["yes"])
+        self.addCleanup(lines.close)
+        time.sleep(0.2)
+        self.assertLessEqual(sum(len(l) + 1 for l in lines.read()), status.MAX_READ)
+
+    def test_a_line_that_never_ends(self):
+        lines = status.Lines(["sh", "-c", "echo before; head -c 9000000 /dev/zero | tr '\\0' x; echo; echo after"])
+        self.addCleanup(lines.close)
+        seen, most, deadline = [], 0, time.monotonic() + 10
+        while time.monotonic() < deadline:
+            got = lines.read()
+            if got is None:
+                break
+            seen += got
+            most = max(most, len(lines.buf))
+            time.sleep(0.005)
+        self.assertEqual([l for l in seen if l], ["before", "after"])
+        self.assertLessEqual(most, status.MAX_LINE)
+
+    def test_a_long_line_in_one_go(self):
+        for size, kept in ((status.MAX_LINE, True), (status.MAX_LINE + 1, False)):
+            with open(self.dir + "/lines", "w") as f:
+                f.write("before\n" + "x" * size + "\nafter\n")
+            lines = status.Lines(["true"])
+            self.addCleanup(lines.close)
+            with open(self.dir + "/lines", "rb") as f:
+                lines.fileno = f.fileno
+                self.assertEqual([len(l) for l in lines.read()], [6, size, 5] if kept else [6, 5])
+
+
 class CustomCounts(Folder):
     def setUp(self):
         super().setUp()
@@ -106,6 +213,24 @@ class CustomCounts(Folder):
         with open(self.dir + "/work-seen", "w") as f:
             f.write("2026-01-02T00:00:00Z\n")
         self.assertEqual(counts.current(), {"work": 0})
+
+
+    def test_what_is_there_is_never_written_over(self):
+        for name in ("target", "date"):
+            with open(f"{self.dir}/{name}", "w") as f:
+                f.write("2026-01-01T00:00:00Z\n" if name == "date" else "mine" * 9999)
+        os.symlink(self.dir + "/date", self.dir + "/linked-seen")
+        os.symlink(self.dir + "/nowhere", self.dir + "/dangling-seen")
+        os.mkfifo(self.dir + "/pipe-seen")
+        os.mkdir(self.dir + "/folder-seen")
+        self.assertEqual(status.Counts.looked_at("linked"), "2026-01-01T00:00:00Z")
+        for name in ("dangling", "pipe", "folder", "new"):
+            self.assertRegex(status.Counts.looked_at(name), r"^20\d\d-.*Z$")
+        self.assertFalse(os.path.exists(self.dir + "/nowhere"))
+        with open(self.dir + "/date") as f:
+            self.assertEqual(f.read(), "2026-01-01T00:00:00Z\n")
+        with open(self.dir + "/new-seen") as f:
+            self.assertEqual(f.read().strip(), status.Counts.looked_at("new"))
 
 
 class Jobs(Folder):
@@ -298,6 +423,139 @@ class Commands(Folder):
         # As the real one: several output formats are refused, and without --all it is one page.
         self.program("fizzy", '[ "$*" = "notification list --all --quiet" ] || exit 1; echo \'[{"read": false}, {"read": true}, {"read": false}]\'')
         self.assertEqual(counts.fizzy(), 2)
+
+    def launcher(self):
+        self.program("dbus-monitor", "exec sleep 60")
+        launcher = status.Launcher()
+        self.addCleanup(launcher.close)
+        return launcher
+
+    def update(self, launcher, sender, app, **props):
+        lines = [f"signal time=1 sender={sender} -> destination=(null destination)", f'   string "application://{app}.desktop"']
+        for key, value in props.items():
+            kind = "boolean" if isinstance(value, bool) else "double"
+            lines += [f'         string "{key.replace("_", "-")}"', f"         variant             {kind} {str(value).lower()}"]
+        launcher.read = lambda: lines
+        self.assertTrue(launcher.feed())
+
+    def settled(self, launcher):
+        found = []
+        def ready():
+            found[:] = launcher.jobs()
+            return not launcher.waiting
+        until(ready)
+        return found
+
+    def answers(self, launcher, pids):
+        """Lookups that are answered when the test says so."""
+        go = threading.Event()
+        self.addCleanup(go.set)
+        launcher.senders.look_up = lambda name: (go.wait(20), pids[name])[1]
+        return go
+
+    def shown(self, launcher):
+        return [(j["pid"], j["fraction"], j["state"]) for j in launcher.jobs()]
+
+    def test_a_slow_answer_about_a_sender_holds_nothing_up(self):
+        launcher, me = self.launcher(), os.getpid()
+        go = self.answers(launcher, {":1.5": me})
+        self.update(launcher, ":1.5", "darktable", progress=0.5, progress_visible=True)
+        self.assertEqual(self.shown(launcher), [(0, 0.5, "running")])  # by its name until then
+        self.assertTrue(launcher.waiting)
+        go.set()
+        self.settled(launcher)
+        self.assertEqual(self.shown(launcher), [(me, 0.5, "running")])
+        self.update(launcher, ":1.5", "darktable", progress=1.0, progress_visible=False)
+        self.assertEqual(self.shown(launcher), [(me, None, "done")])
+
+    def test_a_new_connection_for_every_update(self):
+        launcher = self.launcher()
+        self.answers(launcher, {})
+        for i in range(1, 6):
+            self.update(launcher, f":1.{i}", "script", progress=i / 5, progress_visible=True)
+            self.assertEqual(self.shown(launcher), [(0, i / 5, "running")])
+        self.update(launcher, ":1.6", "script", progress_visible=False)
+        self.assertEqual(self.shown(launcher), [(0, None, "done")])
+
+    def test_two_of_one_app(self):
+        first, second = os.getpid(), os.getppid()
+        launcher = self.launcher()
+        self.answers(launcher, {":1.5": first}).set()
+        self.update(launcher, ":1.5", "app", progress=0.5, progress_visible=True)
+        self.assertEqual([j["pid"] for j in self.settled(launcher)], [first])
+        go = self.answers(launcher, {":1.6": second})
+        self.update(launcher, ":1.6", "app", progress=0.1, progress_visible=True)
+        self.assertEqual(self.shown(launcher), [(0, 0.1, "running")])  # not as the first one's meanwhile
+        go.set()
+        self.assertEqual([j["pid"] for j in self.settled(launcher)], [second])
+
+    def test_a_command_that_is_slow_to_start_holds_no_one_up(self):
+        launcher = self.launcher()
+        with launcher.senders.lock:  # held while a command starts
+            asked = threading.Thread(target=launcher.senders.pid, args=(":1.5",), daemon=True)
+            asked.start()
+            asked.join(5)
+            self.assertFalse(asked.is_alive())
+
+    def test_a_sender_that_is_gone_still_counts(self):
+        self.program("busctl", "exit 1")
+        launcher = self.launcher()
+        self.update(launcher, ":1.5", "script", count=3, count_visible=True)
+        job, = self.settled(launcher)
+        self.assertEqual((job["pid"], job["count"]), (0, 3))
+
+    def test_an_app_that_starts_again(self):
+        old = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(old.wait)
+        self.addCleanup(old.kill)
+        launcher = self.launcher()
+        self.answers(launcher, {":1.5": old.pid}).set()
+        self.update(launcher, ":1.5", "app", progress=0.5, progress_visible=True)
+        self.assertEqual([j["pid"] for j in self.settled(launcher)], [old.pid])
+        old.kill()
+        old.wait()
+        go = self.answers(launcher, {":1.6": os.getpid()})
+        self.update(launcher, ":1.6", "app", progress=0.1, progress_visible=True)
+        self.assertEqual(self.shown(launcher), [(0, 0.1, "running")])
+        go.set()
+        self.assertEqual([(j["pid"], j["fraction"]) for j in self.settled(launcher)], [(os.getpid(), 0.1)])
+
+    def test_a_flood_of_senders(self):
+        self.program("busctl", f"echo u {os.getpid()}")
+        launcher = self.launcher()
+        for i in range(2000):
+            self.update(launcher, f":1.{i}", f"app{i}" + "x" * 500, progress=0.5, progress_visible=True, **{f"odd{i}": 1})
+        launcher.finish()
+        self.assertEqual(len(launcher.apps), status.MAX_APPS)
+        self.assertLessEqual(max(map(len, launcher.apps)), 80)
+        self.assertLessEqual(len(launcher.senders.asked), status.MAX_ASKED + 1)  # and the one being looked up
+        jobs = self.settled(launcher)
+        self.assertEqual(len(jobs), status.MAX_APPS)
+        self.assertTrue(jobs[-1]["desktop"].startswith("app1999"))  # the latest are the ones kept
+        old, status.MAX_SENDERS = status.MAX_SENDERS, 10
+        self.addCleanup(setattr, status, "MAX_SENDERS", old)
+        until(lambda: launcher.senders.pid("one.more") is not None)
+        self.assertEqual(len(launcher.senders.known), 10)
+
+    def test_odd_numbers_in_the_broadcast(self):
+        self.program("busctl", "exit 1")
+        launcher = self.launcher()
+        self.update(launcher, ":1.5", "odd", count=float("inf"), progress=float("nan"), progress_visible=True)
+        job, = self.settled(launcher)
+        self.assertEqual((job["count"], job["fraction"]), (0, 0.0))
+
+    def test_the_lookups_end_with_the_monitor(self):
+        self.program("busctl", f"echo $$ >> {self.dir}/lookups; exec sleep 60")
+        launcher = self.launcher()
+        for i in range(200):
+            launcher.senders.pid(f":1.{i}")
+        until(lambda: os.path.exists(self.dir + "/lookups") and os.path.getsize(self.dir + "/lookups"))
+        launcher.close()
+        launcher.senders.join(5)
+        self.assertFalse(launcher.senders.is_alive())
+        with open(self.dir + "/lookups") as f:
+            pid, = f.read().split()  # the one it was at, and none after it
+        self.assertFalse(os.path.exists("/proc/" + pid))
 
     def test_a_source_that_fails_leaves_the_other(self):
         def missing():

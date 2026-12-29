@@ -166,8 +166,9 @@ def main():
                     # Coalesce a burst of events into one snapshot.
                     time.sleep(0.15)
                     try:
-                        while sub.recv(65536):
-                            pass
+                        for _ in range(64):  # what is left after that comes round again
+                            if not sub.recv(65536):
+                                break
                     except BlockingIOError:
                         pass
                 elif time.monotonic() < next_tick:
