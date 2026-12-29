@@ -56,7 +56,7 @@ followed.
 
 The menu goes to a window, brings it to the workspace you are on, puts it in the scratchpad, opens
 another, clears its pips, pauses or mutes it, or closes it. Only what applies is listed, and the icon it
-belongs to is shaded while it is open. The scratchpad's `S` pill has the same menu.
+belongs to has the accent color while it is open. The scratchpad's `S` pill has the same menu.
 
 A change on the settings card applies right away. To open it from a key binding: `omarchy-shell spacepips settings`
 (on Omarchy's own bar; on a replacement bar, right-click).
