@@ -107,7 +107,7 @@ def picture(file):
         recolor = ["-fill", ink, "-colorize", "100"]
         rows += ["(", "(", big, *recolor, ")", "(", small, *recolor, "-filter", "point", "-resize", "256x256", ")",
                  "(", small, *recolor, "-gravity", "center", "-background", "none", "-extent", "64x256", ")",
-                 "-background", paper, "-gravity", "center", "+append", "-flatten", ")"]
+                 "-background", paper, "-gravity", "center", "+append", "+repage", "-flatten", ")"]
     subprocess.run(["magick", *rows, "-append", out], check=True)
     return out
 

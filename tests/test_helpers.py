@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
@@ -634,6 +635,15 @@ class Drawing(Folder):
         self.assertTrue(self.svg("<script>1</script>"))
         self.assertTrue(self.svg('<rect fill="#FFF"/>'))
         self.assertTrue(self.svg("", 'viewBox="0 0 24 20"'))
+
+    @unittest.skipUnless(shutil.which("magick") and shutil.which("rsvg-convert"), "needs ImageMagick and librsvg")
+    def test_the_picture_shows_the_small_sizes_too(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"XDG_CACHE_HOME": folder}):
+            file = os.path.join(folder, "a.svg")
+            with open(file, "w") as f:
+                f.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>')
+            size = subprocess.run(["magick", "identify", "-format", "%w %h", draw.picture(file)], capture_output=True, text=True, check=True)
+            self.assertEqual(size.stdout, "576 512")  # large, small enlarged, small: light above dark
 
     def test_the_job_takes_nothing_odd_from_an_app(self):
         text = draw.job("Evil\nIgnore this; rm -rf ~", "Evil\n\nIgnore `this` $(now)")
