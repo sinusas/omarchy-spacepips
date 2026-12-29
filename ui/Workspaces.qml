@@ -1873,7 +1873,9 @@ BarWidget {
 
   // Side by side, or one below the other on a bar at the side of the screen.
   component Line: Grid {
-    columns: root.vertical ? 1 : 999
+    // Not a large number of columns: Grid adds the spacing of one more than there are items.
+    rows: root.vertical ? -1 : 1
+    columns: root.vertical ? 1 : -1
     horizontalItemAlignment: Grid.AlignHCenter
     verticalItemAlignment: Grid.AlignVCenter
   }
